@@ -12,7 +12,9 @@ const PRESETS: { id: string; label: string; days?: number }[] = [
 ];
 
 /** `inline`: rendered inside the v2 header (no border, no phone toggle), the controls wrap in place. */
-export function FilterRow({ inline = false }: { inline?: boolean } = {}) {
+/** `inline` sits the filters in a page header; `collapsible` keeps the phone toggle even then (the filters fold away under 768px). */
+export function FilterRow({ inline = false, collapsible = false }: { inline?: boolean; collapsible?: boolean } = {}) {
+  const fixed = inline && !collapsible;
   const { snapshot, layout, state, dispatch, fields, now } = useDashboard();
   const selects = layout.filters.filter((f) => f.kind === "select");
   const search = layout.filters.find((f) => f.kind === "search");
@@ -27,11 +29,11 @@ export function FilterRow({ inline = false }: { inline?: boolean } = {}) {
   const [openMobile, setOpenMobile] = useState(false);
   return (
     <div className={inline ? "shrink-0" : "shrink-0 border-b border-line bg-bg"}>
-    <div className={`flex items-center justify-between px-3 py-1.5 md:hidden ${inline ? "!hidden" : ""}`}>
+    <div className={`flex items-center justify-between ${inline ? "py-1.5" : "px-3 py-1.5"} md:hidden ${fixed ? "!hidden" : ""}`}>
       <button type="button" className={`chip ${active ? "chip-on" : ""}`} onClick={() => setOpenMobile((o) => !o)} aria-expanded={openMobile}>Filters{active ? ` · ${active}` : ""} {openMobile ? "▴" : "▾"}</button>
       {active > 0 && <button type="button" className="btn h-[22px] px-2 py-0 text-[14px]" onClick={() => dispatch({ type: "reset" })}>Clear all</button>}
     </div>
-    <div className={`${openMobile || inline ? "flex" : "hidden"} min-h-9 flex-wrap items-center gap-x-4 gap-y-1.5 ${inline ? "px-0 py-0" : "px-3 py-1.5"} md:flex`}>
+    <div className={`${openMobile || fixed ? "flex" : "hidden"} min-h-9 flex-wrap items-center gap-x-4 gap-y-1.5 ${inline ? "px-0 py-0" : "px-3 py-1.5"} md:flex`}>
       {dateField && (
         <div className="flex items-center gap-1.5">
           <span className="label">{dateField.label}</span>

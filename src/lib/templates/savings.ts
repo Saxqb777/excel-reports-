@@ -169,6 +169,9 @@ function direction(v: RawCell): string | null {
   if (k === "import") return "Import";
   if (k === "export") return "Export";
   if (k === "re export" || k === "reexport") return "Re-export";
+  // At the Sila border "Exit" is a truck leaving the UAE (an export), "Entry" one coming in.
+  if (k === "exit") return "Export";
+  if (k === "entry") return "Import";
   return titleCase(k);
 }
 
@@ -186,11 +189,11 @@ function portName(v: RawCell): string | null {
 }
 
 const COUNTRIES: [RegExp, string][] = [
-  [/\bsaudi\w*|\bsau\b|\bksa\b/, "Saudi Arabia"], [/kuwait/, "Kuwait"], [/bahr\w*|bahrin/, "Bahrain"], [/jord\w*/, "Jordan"],
-  [/eg[yi]\w*pt/, "Egypt"], [/turk(ey|iye)/, "Turkey"], [/\boman\b/, "Oman"], [/qatar/, "Qatar"], [/india/, "India"],
+  [/\bi?saud\w*|\bsau\b|\bksa\b/, "Saudi Arabia"], [/kuwait/, "Kuwait"], [/bahr\w*|bahrin/, "Bahrain"], [/jord\w*/, "Jordan"],
+  [/eg[yi]\w*pt/, "Egypt"], [/\bturk(ey|iye|i)\b/, "Turkey"], [/\boman\b/, "Oman"], [/\bqat[ae]r\b/, "Qatar"], [/india/, "India"],
   [/pakist\w*|pakisthan/, "Pakistan"], [/belgium/, "Belgium"], [/norway/, "Norway"], [/australia/, "Australia"],
   [/thailand/, "Thailand"], [/serbia/, "Serbia"], [/spain/, "Spain"], [/viet ?nam/, "Vietnam"], [/china/, "China"],
-  [/italy/, "Italy"], [/netherlands|holland/, "Netherlands"], [/france/, "France"], [/germany/, "Germany"],
+  [/\bital(y|ia)\b/, "Italy"], [/netherlands|holland/, "Netherlands"], [/france/, "France"], [/germany/, "Germany"],
   [/\busa\b|united states/, "United States"], [/\buk\b|united kingdom/, "United Kingdom"], [/lebanon/, "Lebanon"],
   [/iraq/, "Iraq"], [/yemen/, "Yemen"], [/syria/, "Syria"], [/sri lanka/, "Sri Lanka"], [/bangladesh/, "Bangladesh"],
   [/brazil/, "Brazil"], [/argentina/, "Argentina"], [/ukraine/, "Ukraine"], [/russia/, "Russia"], [/new zealand/, "New Zealand"],
@@ -217,7 +220,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 
 // ---------- merge ----------
 
-interface SheetResult { map: SheetMap; rows: number; sheetSavings: number; counted: number; countedSavings: number; dupRows: number; dupSavings: number; dupOn: Map<string, number>; mismatchRows: number; mismatchSum: number; dateFixes: number }
+interface SheetResult { map: SheetMap; rows: number; sheetSavings: number; counted: number; countedSavings: number; dupRows: number; dupSavings: number; dupOn: Map<string, number>; mismatchRows: number; mismatchSum: number; dateFixes: number; lateRows: number; lateMax: number | null; zeroRows: number }
 interface MergeInfo { results: SheetResult[]; fees: Map<string, Map<string, { old: number; new: number; lines: number }>>; summary: { title: string; total: number }[] }
 const merged = new WeakMap<ParsedSheet, MergeInfo>();
 
@@ -260,7 +263,7 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
   const fees: MergeInfo["fees"] = new Map();
   let n = 0;
   for (const m of maps) {
-    const res: SheetResult = { map: m, rows: 0, sheetSavings: 0, counted: 0, countedSavings: 0, dupRows: 0, dupSavings: 0, dupOn: new Map(), mismatchRows: 0, mismatchSum: 0, dateFixes: 0 };
+    const res: SheetResult = { map: m, rows: 0, sheetSavings: 0, counted: 0, countedSavings: 0, dupRows: 0, dupSavings: 0, dupOn: new Map(), mismatchRows: 0, mismatchSum: 0, dateFixes: 0, lateRows: 0, lateMax: null, zeroRows: 0 };
     const dates = fixDates(m);
     m.sheet.rows.forEach((r, ri) => {
       const c = (h?: string): RawCell => (h ? r.cells[h] ?? null : null);
@@ -313,6 +316,10 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
         res.dupOn.set(sheetName, (res.dupOn.get(sheetName) ?? 0) + 1);
       } else {
         res.counted++; res.countedSavings += savings; res.dateFixes += notes.length;
+        if (savings === 0) res.zeroRows++;
+        // A date in a later month than the row's Month column (rows dated 1–4 Dec typed under November): the row is
+        // counted in the Month column's month, and the reconciliation says so.
+        if (date !== null && month !== null && date >= Date.UTC(new Date(month).getUTCFullYear(), new Date(month).getUTCMonth() + 1, 1)) { res.lateRows++; res.lateMax = Math.max(res.lateMax ?? 0, date); }
         const byComp = fees.get(stream) ?? new Map();
         fees.set(stream, byComp);
         const comps = new Set([...oldParts, ...newParts].map((p) => p.f.component));
@@ -466,6 +473,8 @@ export function savingsAux(wb: ParsedWorkbook): Record<string, AuxSheet> {
     if (summary !== null && Math.abs(summary - r.sheetSavings) > 0.5) notes.push(summary < r.sheetSavings ? `The SUMMARY pivot shows ${fmt(summary)}: it was not refreshed after ${fmt(r.sheetSavings - summary)} AED of rows were added.` : `The SUMMARY pivot shows ${fmt(summary)}, ${fmt(summary - r.sheetSavings)} AED more than the sheet now holds.`);
     if (r.dupRows) notes.push(`${fmt(r.dupRows)} rows repeat trucks or containers already on ${[...r.dupOn.entries()].map(([s, k]) => `${s} (${fmt(k)})`).join(" and ")}; left out so nothing is counted twice.`);
     if (r.mismatchRows) notes.push(`On ${fmt(r.mismatchRows)} rows the stated saving is ${fmt(Math.abs(r.mismatchSum))} AED ${r.mismatchSum > 0 ? "lower" : "higher"} in total than old minus new fees; the stated savings are used.`);
+    if (r.lateRows) notes.push(`${fmt(r.lateRows)} rows are dated in a later month than their Month column (latest ${new Date(r.lateMax!).toISOString().slice(0, 10).split("-").reverse().join("/")}); they are counted in the month the Month column gives.`);
+    if (r.zeroRows) notes.push(`${fmt(r.zeroRows)} rows show no saving (the same fee before and after); they stay in the counts.`);
     if (r.dateFixes) notes.push(`${fmt(r.dateFixes)} dates were corrected (day and month swapped, checked against the Month column, or a mistyped year); each is listed on the Data quality page.`);
     recon.push({ sheet: r.map.label, rows: r.rows, sheet_savings: r.sheetSavings, summary, duplicates: r.dupRows || null, duplicate_savings: r.dupSavings || null, counted: r.counted, counted_savings: r.countedSavings, note: notes.join(" ") || "Ties out." });
     tot.rows += r.rows; tot.sheet += r.sheetSavings; tot.dup += r.dupRows; tot.dupSav += r.dupSavings; tot.counted += r.counted; tot.countedSav += r.countedSavings;
@@ -553,7 +562,8 @@ export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaM
     }
     return f;
   });
-  fields.push({ id: "month_label", label: "Month", source: null, type: "string", role: "dimension", derived: { kind: "monthLabel", from: "month" } });
+  fields.push({ id: "month_label", label: "Month", source: null, type: "string", role: "dimension", semantic: "period", derived: { kind: "monthLabel", from: "month" } });
+  fields.push({ id: "latest", label: "Latest month", source: null, type: "string", role: "dimension", order: ["Latest month", "Earlier"], hidden: true, derived: { kind: "latestPeriod", from: "month", unit: "month" } });
   return { ...inferred, sheet: SAVINGS_SHEET, fields, idField: "line", primaryDate: "date", excludeField: "exclude_reason", noteField: "notes" };
 }
 
@@ -576,79 +586,86 @@ const page = (id: string, title: string, widgets: Widget[], grid: Grid) => ({ id
 
 export function savingsLayout(): Layout {
   const regCols = (extra: string[]) => ["line", "date", ...extra, "old_fee", "new_fee", "savings"];
+  const SPARE: FilterExpr = { field: "stream", op: "eq", value: STREAMS.spare };
+  const INHOUSE: FilterExpr = { field: "stream", op: "eq", value: STREAMS.inhouse };
+  const LATEST: FilterExpr = { field: "latest", op: "eq", value: "Latest month" };
+  const IMPORT: FilterExpr = { field: "direction", op: "eq", value: "Import" };
+  const EXPORT: FilterExpr = { field: "direction", op: "in", value: ["Export", "Re-export"] };
   const overview = page("overview", "Overview", [
+    { id: "hero", type: "hero", title: "Total savings", metric: sav(), caption: "AED saved on clearance fees", aside: { metric: cnt(), label: "clearances counted" }, progress: { metric: cut(), label: "of the old fees cut" }, trend: { dateField: "month", unit: "month" },
+      tiles: [{ label: "Road", metric: sav(ROAD), onClick: ROAD }, { label: "Sea", metric: sav(SEA), onClick: SEA }, { label: "Spares & in-house", metric: sav(OTHER), onClick: OTHER }] },
+    { id: "monthly", type: "bar", title: "Savings by month", subtitle: "AED by stream; click a month to filter", dimension: "month_label", metric: sav(), stackBy: "stream", sort: "date", colorBy: "categorical", orientation: "vertical" },
+    { id: "rings", type: "rings", title: "Where it comes from", subtitle: "Share of savings", dimension: "stream", metric: sav(), topN: 4, headline: { metric: cut(), label: "of the old fees cut" } },
     { id: "insights", type: "insights", title: "What changed since the last update" },
-    { id: "kpi_total", type: "kpi", title: "Total savings", metric: sav(), good: "up", secondary: { metric: cnt(), label: "clearances" } },
-    { id: "kpi_cut", type: "kpi", title: "Fees cut by", metric: cut(), good: "up", secondary: { metric: fee("old_fee"), label: "before" } },
-    { id: "kpi_road", type: "kpi", title: "Road border clearance", metric: sav(ROAD), good: "up", onClick: ROAD, secondary: { metric: units(ROAD), label: "trucks" } },
-    { id: "kpi_sea", type: "kpi", title: "Sea port clearance", metric: sav(SEA), good: "up", onClick: SEA, secondary: { metric: cnt(SEA), label: "containers" } },
-    { id: "kpi_other", type: "kpi", title: "Spare parts and in-house", metric: sav(OTHER), good: "up", onClick: OTHER, secondary: { metric: cnt(OTHER), label: "jobs" } },
+    { id: "kpi_latest", type: "kpi", title: "Saved in the latest month", metric: sav(LATEST), good: "up", onClick: LATEST, secondary: { metric: cnt(LATEST), label: "clearances" } },
+    { id: "kpi_before", type: "kpi", title: "Fees before the change", metric: fee("old_fee"), good: "none", secondary: { metric: fee("new_fee"), label: "paid now for the same work" } },
     { id: "kpi_avg", type: "kpi", title: "Average saving", metric: avg("savings"), good: "up", secondary: { metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY }, label: "largest single" } },
-    { id: "monthly", type: "bar", title: "Savings by month", subtitle: "AED by stream; click a month to filter", dimension: "month_label", metric: sav(), stackBy: "stream", sort: "date", colorBy: "categorical", orientation: "horizontal" },
-    { id: "streams", type: "bar", title: "Where the savings come from", subtitle: "AED by stream", dimension: "stream", metric: sav(), sort: "value", colorBy: "single", orientation: "horizontal" },
-    { id: "changes", type: "bar", title: "Agent changes behind the savings", subtitle: "AED by previous → current agent", dimension: "agent_change", metric: sav(), colorBy: "single", orientation: "horizontal", topN: 6 },
+    { id: "kpi_units", type: "kpi", title: "Trucks and containers", metric: units(), good: "up", secondary: { metric: { agg: "distinct", field: "partner", format: "integer" }, label: "suppliers and customers" } },
+    { id: "streams", type: "cards", title: "Streams", items: [
+      { label: "Road border clearance", metric: sav(ROAD), ring: cut(ROAD), ringLabel: "fees cut", caption: { metric: units(ROAD), label: "trucks" }, onClick: ROAD },
+      { label: "Sea port clearance", metric: sav(SEA), ring: cut(SEA), ringLabel: "fees cut", caption: { metric: cnt(SEA), label: "containers" }, onClick: SEA },
+      { label: "Spare parts clearance", metric: sav(SPARE), ring: cut(SPARE), ringLabel: "fees cut", caption: { metric: cnt(SPARE), label: "shipments" }, onClick: SPARE },
+      { label: "In-house customs work", metric: sav(INHOUSE), ring: cut(INHOUSE), ringLabel: "fees cut", caption: { metric: cnt(INHOUSE), label: "jobs" }, onClick: INHOUSE },
+    ] },
     { id: "before_after", type: "line", title: "Cost of the same work, before and after", subtitle: "AED per month: old fees against new fees", dateField: "month", unit: "month", series: [{ label: "Old fees", metric: fee("old_fee"), kind: "bar" }, { label: "New fees", metric: fee("new_fee"), kind: "bar" }] },
+    { id: "changes", type: "bar", title: "Agent changes behind the savings", subtitle: "AED by previous → current agent", dimension: "agent_change", metric: sav(), colorBy: "single", orientation: "horizontal", topN: 6 },
     { id: "initiatives", type: "bar", title: "What changed", subtitle: "AED by initiative", dimension: "initiative", metric: sav(), colorBy: "single", orientation: "horizontal", topN: 8 },
   ], [
-    { i: "insights", x: 0, y: 0, w: 12, h: 2, minH: 2 },
-    { i: "kpi_total", x: 0, y: 2, w: 2, h: 3 }, { i: "kpi_cut", x: 2, y: 2, w: 2, h: 3 }, { i: "kpi_road", x: 4, y: 2, w: 2, h: 3 },
-    { i: "kpi_sea", x: 6, y: 2, w: 2, h: 3 }, { i: "kpi_other", x: 8, y: 2, w: 2, h: 3 }, { i: "kpi_avg", x: 10, y: 2, w: 2, h: 3 },
-    { i: "monthly", x: 0, y: 5, w: 7, h: 11 }, { i: "streams", x: 7, y: 5, w: 5, h: 5 }, { i: "changes", x: 7, y: 10, w: 5, h: 6 },
-    { i: "before_after", x: 0, y: 16, w: 7, h: 8 }, { i: "initiatives", x: 7, y: 16, w: 5, h: 8 },
+    { i: "hero", x: 0, y: 0, w: 5, h: 8 }, { i: "monthly", x: 5, y: 0, w: 4, h: 8 }, { i: "rings", x: 9, y: 0, w: 3, h: 8 },
+    { i: "insights", x: 0, y: 8, w: 12, h: 2, minH: 2 },
+    { i: "kpi_latest", x: 0, y: 10, w: 3, h: 3 }, { i: "kpi_before", x: 3, y: 10, w: 3, h: 3 }, { i: "kpi_avg", x: 6, y: 10, w: 3, h: 3 }, { i: "kpi_units", x: 9, y: 10, w: 3, h: 3 },
+    { i: "streams", x: 0, y: 13, w: 12, h: 3 },
+    { i: "before_after", x: 0, y: 16, w: 7, h: 8 }, { i: "changes", x: 7, y: 16, w: 5, h: 8 },
+    { i: "initiatives", x: 0, y: 24, w: 12, h: 7 },
   ]);
 
   const road = page("road", "Road", [
-    { id: "road_sav", type: "kpi", title: "Savings at the Sila border", metric: sav(ROAD), good: "up", secondary: { metric: cnt(ROAD), label: "clearances" } },
-    { id: "road_trucks", type: "kpi", title: "Trucks cleared", metric: units(ROAD), good: "none", secondary: { metric: cut(ROAD), label: "fees cut" } },
+    { id: "road_hero", type: "hero", title: "Savings at the Sila border", metric: sav(ROAD), caption: "AED, Al Sahal → Al Gharbeya", aside: { metric: units(ROAD), label: "trucks cleared" }, progress: { metric: cut(ROAD), label: "of the old fees cut" }, trend: { dateField: "month", unit: "month" },
+      tiles: [{ label: "Import trucks", metric: units(and(ROAD, IMPORT)), onClick: IMPORT }, { label: "Export trucks", metric: units(and(ROAD, EXPORT)), onClick: EXPORT }, { label: "Fee per truck now", metric: perUnit("new_fee", ROAD) }] },
+    { id: "road_month", type: "bar", title: "Savings by month", subtitle: "AED, imports and exports", dimension: "month_label", metric: sav(ROAD), filter: ROAD, stackBy: "direction", sort: "date", colorBy: "categorical", orientation: "vertical" },
     { id: "road_fee", type: "kpi", title: "Fee per truck, before", metric: perUnit("old_fee", ROAD), good: "none", secondary: { metric: perUnit("new_fee", ROAD), label: "now" } },
-    { id: "road_imp", type: "kpi", title: "Import trucks", metric: units(and(ROAD, { field: "direction", op: "eq", value: "Import" })), good: "none", onClick: { field: "direction", op: "eq", value: "Import" }, secondary: { metric: units(and(ROAD, { field: "direction", op: "in", value: ["Export", "Re-export"] })), label: "export trucks" } },
-    { id: "road_month", type: "bar", title: "Savings by month", subtitle: "AED, imports and exports", dimension: "month_label", metric: sav(ROAD), filter: ROAD, stackBy: "direction", sort: "date", colorBy: "categorical", orientation: "horizontal" },
-    { id: "road_country", type: "bar", title: "Countries", subtitle: "AED by trade partner country", dimension: "country", metric: sav(ROAD), filter: ROAD, colorBy: "single", orientation: "horizontal", topN: 8 },
+    { id: "road_count", type: "kpi", title: "Clearances", metric: cnt(ROAD), good: "none", secondary: { metric: units(ROAD), label: "trucks (one clearance can cover several)" } },
+    { id: "road_country", type: "rings", title: "Countries", subtitle: "Share of road savings", dimension: "country", metric: sav(ROAD), filter: ROAD, topN: 5, nullLabel: "No country typed" },
     { id: "road_partner", type: "bar", title: "Suppliers and customers", subtitle: "AED by company", dimension: "partner", metric: sav(ROAD), filter: ROAD, colorBy: "single", orientation: "horizontal", topN: 10 },
     { id: "road_direction", type: "bar", title: "Imports and exports", subtitle: "AED by direction", dimension: "direction", metric: sav(ROAD), filter: ROAD, colorBy: "single", orientation: "horizontal" },
-    { type: "table", id: "road_lines", title: "Road clearances", subtitle: "Every truck counted", columns: regCols(["direction", "route", "country", "partner", "reference", "unit_ref", "agent_change"]), filter: ROAD, sort: { field: "date", dir: "desc" }, search: true, pageSize: 25 },
+    { type: "table", id: "road_lines", title: "Road clearances", subtitle: "Every clearance counted", columns: regCols(["direction", "country", "partner", "reference", "units"]), filter: ROAD, sort: { field: "date", dir: "desc" }, search: true, pageSize: 25 },
   ], [
-    { i: "road_sav", x: 0, y: 0, w: 3, h: 3 }, { i: "road_trucks", x: 3, y: 0, w: 3, h: 3 }, { i: "road_fee", x: 6, y: 0, w: 3, h: 3 }, { i: "road_imp", x: 9, y: 0, w: 3, h: 3 },
-    { i: "road_month", x: 0, y: 3, w: 7, h: 11 }, { i: "road_country", x: 7, y: 3, w: 5, h: 11 },
-    { i: "road_partner", x: 0, y: 14, w: 7, h: 9 }, { i: "road_direction", x: 7, y: 14, w: 5, h: 9 },
-    { i: "road_lines", x: 0, y: 23, w: 12, h: 12 },
+    { i: "road_hero", x: 0, y: 0, w: 5, h: 8 }, { i: "road_month", x: 5, y: 0, w: 7, h: 8 },
+    { i: "road_fee", x: 0, y: 8, w: 3, h: 3 }, { i: "road_count", x: 3, y: 8, w: 3, h: 3 }, { i: "road_direction", x: 6, y: 8, w: 6, h: 3 },
+    { i: "road_country", x: 0, y: 11, w: 4, h: 8 }, { i: "road_partner", x: 4, y: 11, w: 8, h: 8 },
+    { i: "road_lines", x: 0, y: 19, w: 12, h: 13 },
   ]);
 
   const sea = page("sea", "Sea", [
-    { id: "sea_sav", type: "kpi", title: "Savings", metric: sav(SEA), good: "up", secondary: { metric: cnt(SEA), label: "containers" } },
-    { id: "sea_boe", type: "kpi", title: "Declarations cleared", metric: { agg: "distinct", field: "boe", format: "integer", filter: SEA }, good: "none", secondary: { metric: { agg: "distinct", field: "partner", format: "integer", filter: SEA }, label: "suppliers" } },
-    { id: "sea_cut", type: "kpi", title: "Fees cut by", metric: cut(SEA), good: "up", secondary: { metric: fee("old_fee", SEA), label: "before" } },
-    { id: "sea_avg", type: "kpi", title: "Saving per container", metric: avg("savings", SEA), good: "up", secondary: { metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY, filter: SEA }, label: "largest" } },
-    { id: "sea_month", type: "bar", title: "Savings by month", subtitle: "AED by port", dimension: "month_label", metric: sav(SEA), filter: SEA, stackBy: "port", sort: "date", colorBy: "categorical", orientation: "horizontal" },
-    { id: "sea_port", type: "bar", title: "Ports", subtitle: "AED by port of entry", dimension: "port", metric: sav(SEA), filter: SEA, colorBy: "single", orientation: "horizontal" },
+    { id: "sea_hero", type: "hero", title: "Savings on sea clearances", metric: sav(SEA), caption: "AED, port clearance taken in-house or to ARS", aside: { metric: cnt(SEA), label: "containers" }, progress: { metric: cut(SEA), label: "of the old fees cut" }, trend: { dateField: "month", unit: "month" },
+      tiles: [{ label: "Declarations", metric: { agg: "distinct", field: "boe", format: "integer", filter: SEA } }, { label: "Suppliers", metric: { agg: "distinct", field: "partner", format: "integer", filter: SEA } }, { label: "Per container", metric: avg("savings", SEA) }] },
+    { id: "sea_month", type: "bar", title: "Savings by month", subtitle: "AED by port", dimension: "month_label", metric: sav(SEA), filter: SEA, stackBy: "port", sort: "date", colorBy: "categorical", orientation: "vertical" },
+    { id: "sea_port", type: "rings", title: "Ports", subtitle: "Share of sea savings", dimension: "port", metric: sav(SEA), filter: SEA, topN: 4 },
     { id: "sea_change", type: "bar", title: "Who clears now", subtitle: "AED by previous → current agent", dimension: "agent_change", metric: sav(SEA), filter: SEA, colorBy: "single", orientation: "horizontal" },
     { id: "sea_supplier", type: "bar", title: "Suppliers", subtitle: "AED by supplier", dimension: "partner", metric: sav(SEA), filter: SEA, colorBy: "single", orientation: "horizontal", topN: 8 },
     { id: "sea_origin", type: "bar", title: "Origin countries", subtitle: "AED by country of origin", dimension: "country", metric: sav(SEA), filter: SEA, colorBy: "single", orientation: "horizontal", topN: 8 },
     { id: "sea_commodity", type: "bar", title: "Commodities", subtitle: "AED by commodity", dimension: "commodity", metric: sav(SEA), filter: SEA, colorBy: "single", orientation: "horizontal", topN: 8 },
     { id: "sea_fees", type: "auxTable", title: "Fee lines, before and after", subtitle: "Per fee charged on sea clearances (AED)", sheet: "fee_lines_sea", sort: { field: "difference", dir: "desc" }, rowLabel: "fee lines", pageSize: 20 },
-    { type: "table", id: "sea_lines", title: "Sea clearances", subtitle: "Every container counted", columns: regCols(["port", "partner", "commodity", "country", "boe", "unit_ref", "agent_change"]), filter: SEA, sort: { field: "date", dir: "desc" }, search: true, pageSize: 25 },
+    { type: "table", id: "sea_lines", title: "Sea clearances", subtitle: "Every container counted", columns: regCols(["port", "partner", "commodity", "unit_ref", "agent_change"]), filter: SEA, sort: { field: "date", dir: "desc" }, search: true, pageSize: 25 },
   ], [
-    { i: "sea_sav", x: 0, y: 0, w: 3, h: 3 }, { i: "sea_boe", x: 3, y: 0, w: 3, h: 3 }, { i: "sea_cut", x: 6, y: 0, w: 3, h: 3 }, { i: "sea_avg", x: 9, y: 0, w: 3, h: 3 },
-    { i: "sea_month", x: 0, y: 3, w: 7, h: 9 }, { i: "sea_port", x: 7, y: 3, w: 5, h: 4 }, { i: "sea_change", x: 7, y: 7, w: 5, h: 5 },
-    { i: "sea_supplier", x: 0, y: 12, w: 4, h: 8 }, { i: "sea_origin", x: 4, y: 12, w: 4, h: 8 }, { i: "sea_commodity", x: 8, y: 12, w: 4, h: 8 },
-    { i: "sea_fees", x: 0, y: 20, w: 12, h: 7 },
-    { i: "sea_lines", x: 0, y: 27, w: 12, h: 12 },
+    { i: "sea_hero", x: 0, y: 0, w: 5, h: 8 }, { i: "sea_month", x: 5, y: 0, w: 7, h: 8 },
+    { i: "sea_port", x: 0, y: 8, w: 4, h: 10 }, { i: "sea_fees", x: 4, y: 8, w: 8, h: 6 }, { i: "sea_change", x: 4, y: 14, w: 8, h: 4 },
+    { i: "sea_supplier", x: 0, y: 18, w: 4, h: 8 }, { i: "sea_origin", x: 4, y: 18, w: 4, h: 8 }, { i: "sea_commodity", x: 8, y: 18, w: 4, h: 8 },
+    { i: "sea_lines", x: 0, y: 26, w: 12, h: 13 },
   ]);
 
   const other = page("other", "Spares & in-house", [
-    { id: "oth_sav", type: "kpi", title: "Savings", metric: sav(OTHER), good: "up", secondary: { metric: cnt(OTHER), label: "jobs" } },
-    { id: "oth_spare", type: "kpi", title: "Spare parts clearance", metric: sav({ field: "stream", op: "eq", value: STREAMS.spare }), good: "up", onClick: { field: "stream", op: "eq", value: STREAMS.spare }, secondary: { metric: cnt({ field: "stream", op: "eq", value: STREAMS.spare }), label: "shipments" } },
-    { id: "oth_inhouse", type: "kpi", title: "In-house customs work", metric: sav({ field: "stream", op: "eq", value: STREAMS.inhouse }), good: "up", onClick: { field: "stream", op: "eq", value: STREAMS.inhouse }, secondary: { metric: cnt({ field: "stream", op: "eq", value: STREAMS.inhouse }), label: "jobs" } },
-    { id: "oth_cut", type: "kpi", title: "Fees cut by", metric: cut(OTHER), good: "up", secondary: { metric: fee("old_fee", OTHER), label: "before" } },
+    { id: "oth_hero", type: "hero", title: "Spare parts and in-house work", metric: sav(OTHER), caption: "AED saved", aside: { metric: cnt(OTHER), label: "jobs" }, progress: { metric: cut(OTHER), label: "of the old fees cut" }, trend: { dateField: "month", unit: "month" },
+      tiles: [{ label: "Spare parts", metric: sav(SPARE), onClick: SPARE }, { label: "In-house", metric: sav(INHOUSE), onClick: INHOUSE }, { label: "Per job", metric: avg("savings", OTHER) }] },
+    { id: "oth_month", type: "bar", title: "Savings by month", subtitle: "AED by stream", dimension: "month_label", metric: sav(OTHER), filter: OTHER, stackBy: "stream", sort: "date", colorBy: "categorical", orientation: "vertical" },
     { id: "oth_initiative", type: "bar", title: "What changed", subtitle: "AED by initiative", dimension: "initiative", metric: sav(OTHER), filter: OTHER, colorBy: "single", orientation: "horizontal", topN: 10 },
-    { id: "oth_month", type: "bar", title: "Savings by month", subtitle: "AED by stream", dimension: "month_label", metric: sav(OTHER), filter: OTHER, stackBy: "stream", sort: "date", colorBy: "categorical", orientation: "horizontal" },
     { id: "oth_fees", type: "auxTable", title: "Fee lines, before and after", subtitle: "Per fee charged (AED)", sheet: "fee_lines_other", sort: { field: "difference", dir: "desc" }, rowLabel: "fee lines", pageSize: 20 },
     { type: "table", id: "oth_lines", title: "Jobs", subtitle: "Every spare parts shipment and in-house job counted", columns: regCols(["stream", "initiative", "port", "route", "reference", "agent_change", "description"]), filter: OTHER, sort: { field: "date", dir: "desc" }, search: true, pageSize: 25 },
   ], [
-    { i: "oth_sav", x: 0, y: 0, w: 3, h: 3 }, { i: "oth_spare", x: 3, y: 0, w: 3, h: 3 }, { i: "oth_inhouse", x: 6, y: 0, w: 3, h: 3 }, { i: "oth_cut", x: 9, y: 0, w: 3, h: 3 },
-    { i: "oth_initiative", x: 0, y: 3, w: 6, h: 8 }, { i: "oth_month", x: 6, y: 3, w: 6, h: 8 },
-    { i: "oth_fees", x: 0, y: 11, w: 12, h: 7 },
-    { i: "oth_lines", x: 0, y: 18, w: 12, h: 12 },
+    { i: "oth_hero", x: 0, y: 0, w: 5, h: 8 }, { i: "oth_month", x: 5, y: 0, w: 7, h: 8 },
+    { i: "oth_initiative", x: 0, y: 8, w: 12, h: 8 },
+    { i: "oth_fees", x: 0, y: 16, w: 12, h: 7 },
+    { i: "oth_lines", x: 0, y: 23, w: 12, h: 13 },
   ]);
 
   const tie = page("tie", "Reconciliation", [
@@ -656,9 +673,9 @@ export function savingsLayout(): Layout {
     { id: "fees_all", type: "auxTable", title: "Fee lines, before and after", subtitle: "Every fee charged, by stream (AED); the difference can exceed the stated savings where a sheet leaves a fee out of its savings", sheet: "fee_lines", rowLabel: "fee lines", pageSize: 30 },
     { id: "rates", type: "auxTable", title: "Contract rate cards", subtitle: "Clearance and transport rates on the previous agents' contracts, transcribed from the contract pages pasted in the workbook", sheet: "contract_rates", rowLabel: "rates", pageSize: 60 },
   ], [
-    { i: "recon", x: 0, y: 0, w: 12, h: 13 },
-    { i: "fees_all", x: 0, y: 13, w: 12, h: 10 },
-    { i: "rates", x: 0, y: 23, w: 12, h: 14 },
+    { i: "recon", x: 0, y: 0, w: 12, h: 19 },
+    { i: "fees_all", x: 0, y: 19, w: 12, h: 9 },
+    { i: "rates", x: 0, y: 28, w: 12, h: 14 },
   ]);
 
   const register = page("register", "Register", [
@@ -670,8 +687,9 @@ export function savingsLayout(): Layout {
   return {
     version: 1,
     dateField: "date",
+    datePresets: false,
     filters: [
-      { kind: "daterange", field: "date", label: "Date" },
+      { kind: "select", field: "month_label", label: "Month" },
       { kind: "select", field: "stream", label: "Stream" },
       { kind: "select", field: "initiative", label: "What changed" },
       { kind: "select", field: "agent_change", label: "Change" },

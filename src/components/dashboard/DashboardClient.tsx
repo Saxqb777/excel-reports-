@@ -11,6 +11,7 @@ import { TooltipProvider } from "@/lib/ui/tooltip";
 import { TopBar } from "./TopBar";
 import { ShellV2 } from "./ShellV2";
 import { ShellV3 } from "./ShellV3";
+import { ShellV4 } from "./ShellV4";
 import { FilterRow } from "./FilterRow";
 import { UpdateBanner } from "./UpdateBanner";
 import { Grid } from "./Grid";
@@ -46,7 +47,7 @@ export interface DashboardProps {
   /** A monthly project: the Update data button becomes "Add <next month>" and uploads merge by month. */
   cadence?: Cadence | null;
   /** Which shell renders the dashboard: the terminal look (v1), the card look with a sidebar (v2) or the glass look with an icon rail (v3). */
-  ui?: "v1" | "v2" | "v3";
+  ui?: "v1" | "v2" | "v3" | "v4";
   boardroom?: boolean;
   print?: { page?: string; theme?: "dark" | "light" };
 }
@@ -125,8 +126,8 @@ export function DashboardClient(props: DashboardProps) {
   const hiddenWidgets = useMemo(() => (page.hidden ?? []).map((id) => page.widgets.find((w) => w.id === id)).filter((w): w is Widget => Boolean(w)), [page]);
 
   const readOnly = props.readOnly ?? false;
-  const v2 = (props.ui === "v2" || props.ui === "v3") && !props.print;
-  const Shell = props.ui === "v3" ? ShellV3 : ShellV2;
+  const v2 = (props.ui === "v2" || props.ui === "v3" || props.ui === "v4") && !props.print;
+  const Shell = props.ui === "v4" ? ShellV4 : props.ui === "v3" ? ShellV3 : ShellV2;
   const intelligence = { insights: intel?.insights, anomalies: intel?.anomalies, comparedTo: intel?.comparedTo, previousKpis: intel?.previousKpis, newIds: intel?.newIds, changedIds: intel?.changedIds };
 
   if (board) {
@@ -192,10 +193,10 @@ export function DashboardClient(props: DashboardProps) {
           {({ openPicker, busy }) => v2 ? (
             <div className={`transition-opacity duration-300 ${reloading || busy ? "opacity-80" : ""}`}>
               <Shell theme={theme} name={props.name} description={props.description} pages={layout.pages.map((p) => ({ id: p.id, title: p.title }))} activePage={page.id} onPage={setPageId} upload={upload} homeHref={props.homeHref} scope={props.projectId}
-                filters={<FilterRow inline />} banner={<>{bannerNode}{hiddenStrip}</>} footer={footerNode}
+                filters={<FilterRow inline collapsible={props.ui === "v4"} />} banner={<>{bannerNode}{hiddenStrip}</>} footer={footerNode}
                 primary={readOnly ? null : editing ? editingActions : primaryButton(openPicker, busy)} actions={readOnly ? readOnlyActions : editing ? null : secondaryActions}>
                 <div key={page.id} style={{ animation: "fade-in 180ms ease both" }}>
-                  {page && <Grid page={page} editable={editing} onLayoutChange={onLayoutChange} onHide={hideWidget} intelligence={intelligence} gutter={props.ui === "v3" ? 16 : 14} />}
+                  {page && <Grid page={page} editable={editing} onLayoutChange={onLayoutChange} onHide={hideWidget} intelligence={intelligence} gutter={props.ui === "v4" ? 18 : props.ui === "v3" ? 16 : 14} />}
                 </div>
               </Shell>
             </div>

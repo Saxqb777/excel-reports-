@@ -27,7 +27,7 @@ export function Select({ label, value, options, onChange, anyLabel = "Any", clas
   return (
     <div ref={ref} className={`relative ${className}`}>
       <button type="button" aria-haspopup="listbox" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)} onKeyDown={onKey}
-        className={`flex h-[24px] items-center gap-1.5 border px-2 text-[14px] transition-colors ${value ? "border-accent bg-[var(--accent-wash)] text-ink" : "border-line text-ink-2 hover:border-line-strong hover:text-ink"}`}>
+        className={`select-trigger flex h-[24px] items-center gap-1.5 border px-2 text-[14px] transition-colors ${value ? "border-accent bg-[var(--accent-wash)] text-ink" : "border-line text-ink-2 hover:border-line-strong hover:text-ink"}`}>
         <span className="label">{label}</span>
         <span className={`num max-w-[160px] truncate ${value ? "text-ink" : "text-ink-3"}`}>{current.label}</span>
         <span className="text-ink-4" aria-hidden>▾</span>

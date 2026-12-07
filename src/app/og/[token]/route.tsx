@@ -31,7 +31,8 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/og/[token]">) {
   const kpis: { label: string; value: string; note: string | null }[] = [];
   if (snapshot) {
     const mask = buildMask(snapshot.columns, snapshot.n, []);
-    const widgets = project.layout.pages[0]?.widgets.filter((w): w is KpiWidget => w.type === "kpi") ?? [];
+    // The headline card counts as a KPI (its big figure first), so a page that opens with one still fills the card.
+    const widgets = (project.layout.pages[0]?.widgets ?? []).flatMap((w): KpiWidget[] => w.type === "kpi" ? [w] : w.type === "hero" ? [{ type: "kpi", id: w.id, title: w.title, metric: w.metric, secondary: w.aside }] : []);
     for (const w of widgets.slice(0, 4)) {
       const v = computeMetric(snapshot, mask, w.metric);
       const sec = w.secondary ? computeMetric(snapshot, mask, w.secondary.metric) : null;

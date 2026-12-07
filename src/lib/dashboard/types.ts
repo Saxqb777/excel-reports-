@@ -189,7 +189,41 @@ export interface TicketsWidget extends WidgetBase {
   pageSize?: number;
 }
 
-export type Widget = KpiWidget | BarWidget | LineWidget | FunnelWidget | DotsWidget | TableWidget | AuxTableWidget | HeatmapWidget | InsightsWidget | QualityWidget | TextWidget | StoryWidget | MonthsWidget | MapWidget | FlowWidget | SpotlightWidget | WaterfallWidget | TreemapWidget | TicketsWidget;
+/** The headline card: one big figure, a progress bar and up to three small figures underneath, each optionally a filter. */
+export interface HeroWidget extends WidgetBase {
+  type: "hero";
+  metric: MetricSpec;
+  caption?: string;
+  /** Second figure beside the headline ("2 projects stopped"). */
+  aside?: { metric: MetricSpec; label: string };
+  /** A 0–1 ratio drawn as a bar under the headline. */
+  progress?: { metric: MetricSpec; label: string };
+  tiles: { label: string; metric: MetricSpec; onClick?: FilterExpr }[];
+  /** A trend of the headline figure drawn across the card (last 12 periods). */
+  trend?: { dateField: string; unit: Unit };
+}
+
+/** Concentric rings: each value of `dimension` as its share of the total, largest outside. Click filters. */
+export interface RingsWidget extends WidgetBase {
+  type: "rings";
+  dimension: string;
+  metric: MetricSpec;
+  topN?: number;
+  /** Optional figure over the rings ("30% fees cut"). */
+  headline?: { metric: MetricSpec; label: string };
+  /** Only rows matching this are grouped (a page about one stream). */
+  filter?: FilterExpr;
+  /** Rows without a value make their own ring, named this ("Not recorded"); left out when unset. */
+  nullLabel?: string;
+}
+
+/** A row of solid cards, one per item: label, figure, a ring for a 0–1 ratio and a small caption. Click filters. */
+export interface CardsWidget extends WidgetBase {
+  type: "cards";
+  items: { label: string; metric: MetricSpec; ring?: MetricSpec; ringLabel?: string; caption?: { metric: MetricSpec; label: string }; onClick?: FilterExpr }[];
+}
+
+export type Widget = KpiWidget | BarWidget | LineWidget | FunnelWidget | DotsWidget | TableWidget | AuxTableWidget | HeatmapWidget | InsightsWidget | QualityWidget | TextWidget | StoryWidget | MonthsWidget | MapWidget | FlowWidget | SpotlightWidget | WaterfallWidget | TreemapWidget | TicketsWidget | HeroWidget | RingsWidget | CardsWidget;
 
 export interface GridItem { i: string; x: number; y: number; w: number; h: number; minW?: number; minH?: number }
 

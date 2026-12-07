@@ -2,7 +2,7 @@ import Link from "next/link";
 import { getSnapshot, listProjects } from "@/lib/data/projects";
 import { computeMetric } from "@/lib/engine/metrics";
 import { formatDateTime, formatNumber } from "@/lib/engine/format";
-import type { KpiWidget } from "@/lib/dashboard/types";
+import type { KpiWidget, Widget } from "@/lib/dashboard/types";
 import type { Snapshot } from "@/lib/schema/types";
 import { ThemeToggle } from "@/components/dashboard/ThemeToggle";
 import { ProjectCardMenu } from "@/components/dashboard/ProjectCardMenu";
@@ -11,7 +11,7 @@ import { ProjectCardMenu } from "@/components/dashboard/ProjectCardMenu";
 function headline(layout: { pages: { widgets: unknown[] }[] }, snapshot: Snapshot | null): { title: string; value: string }[] {
   if (!snapshot) return [];
   const all = new Uint8Array(snapshot.n).fill(1);
-  const kpis = (layout.pages[0]?.widgets ?? []).filter((w): w is KpiWidget => (w as KpiWidget).type === "kpi").slice(0, 3);
+  const kpis = ((layout.pages[0]?.widgets ?? []) as Widget[]).flatMap((w): KpiWidget[] => w.type === "kpi" ? [w] : w.type === "hero" ? [{ type: "kpi", id: w.id, title: w.title, metric: w.metric, secondary: w.aside }] : []).slice(0, 3);
   return kpis.map((w) => ({ title: w.title, value: formatNumber(computeMetric(snapshot, all, w.metric), w.metric.format ?? "integer", w.metric.currency, true, w.metric.decimals) }));
 }
 

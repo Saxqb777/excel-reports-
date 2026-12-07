@@ -20,6 +20,9 @@ import { WaterfallTile } from "./WaterfallTile";
 import { TreemapTile } from "./TreemapTile";
 import { TicketsTile } from "./TicketsTile";
 import { Tile } from "./Tile";
+import { HeroTile } from "./HeroTile";
+import { RingsTile } from "./RingsTile";
+import { CardsTile } from "./CardsTile";
 
 export interface IntelligenceProps { insights?: Insight[]; anomalies?: Anomaly[]; comparedTo?: number | null; previousKpis?: Record<string, number | null> | null; newIds?: string[]; changedIds?: string[] }
 
@@ -44,5 +47,8 @@ export function WidgetRenderer({ w, insights, anomalies, comparedTo, previousKpi
     case "waterfall": return <WaterfallTile w={w} />;
     case "treemap": return <TreemapTile w={w} />;
     case "tickets": return <TicketsTile w={w} />;
+    case "hero": return <HeroTile w={w} />;
+    case "rings": return <RingsTile w={w} />;
+    case "cards": return <CardsTile w={w} />;
   }
 }
