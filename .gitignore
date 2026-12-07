@@ -45,3 +45,6 @@ next-env.d.ts
 
 # local fixtures contain client data
 fixtures/
+
+# one-off load and check scripts (client figures and ids), never committed
+scripts/.tmp/
