@@ -4,7 +4,7 @@ import { db, schema } from "@/lib/db/client";
 import { auxSheetsFor, pickSheet, readWorkbook } from "@/lib/ingest";
 import { diffSchema, inferField, buildValueMap, type SchemaDiff } from "@/lib/schema/infer";
 import { buildSnapshot } from "@/lib/schema/normalize";
-import type { Field, ParsedSheet, RawCell, RawRow, SchemaMap } from "@/lib/schema/types";
+import type { AuxSheet, Field, ParsedSheet, RawCell, RawRow, SchemaMap } from "@/lib/schema/types";
 import { storeFile, type StoredFile } from "@/lib/storage/files";
 import { sha256 } from "@/lib/ingest";
 import { getProjectById, rebuildSnapshot, schemaHash, toUploadSummary, type ProjectSummary } from "./projects";
@@ -87,7 +87,7 @@ export interface MonthMerge { months: string[]; added: string[]; replaced: strin
 export type AddUploadResult =
   | { status: "needs-confirmation"; diff: DiffPayload }
   | { status: "confirm-month"; months: MonthMerge }
-  | { status: "created"; uploadId: string; versionNo: number; rows: number; excluded: number; schemaChanged: boolean; diff: DiffPayload; months?: MonthMerge };
+  | { status: "created"; uploadId: string; versionNo: number; rows: number; excluded: number; schemaChanged: boolean; diff: DiffPayload; months?: MonthMerge; units?: UnitMergeInfo };
 
 const monthKey = (cells: Record<string, RawCell>, header: string): number | null => { const v = cells[header]; const t = typeof v === "string" ? Date.parse(v) : typeof v === "number" ? v : NaN; return Number.isNaN(t) ? null : Date.UTC(new Date(t).getUTCFullYear(), new Date(t).getUTCMonth(), 1); };
 const monthName = monthLabelOf;
@@ -108,6 +108,40 @@ export function mergeByMonth(current: RawRow[], incoming: RawRow[], cadence: Cad
       kept: [...existingMonths].filter((k) => !incomingMonths.has(k)).sort((a, b) => a - b).map(monthName), expected: uploadMonth(latest)?.label ?? null, rows: rows.length, previousRows: current.length,
     },
   };
+}
+
+/**
+ * Business units kept side by side in one project (settings.unitMerge): each unit has its own workbook, and a file
+ * replaces only the rows of the units it holds; the other units' rows are kept. Rows stored before the project had
+ * units carry no unit and belong to `default`.
+ */
+export interface UnitMerge { header: string; default: string }
+export function unitMergeOf(settings: Record<string, unknown> | undefined): UnitMerge | null {
+  const u = settings?.unitMerge as Partial<UnitMerge> | undefined;
+  return u && typeof u.header === "string" && typeof u.default === "string" ? (u as UnitMerge) : null;
+}
+/** What a unit upload did: the units the file brought and the units kept from the version before. */
+export interface UnitMergeInfo { units: string[]; kept: string[]; rows: number; previousRows: number }
+const unitOf = (cells: Record<string, RawCell>, um: UnitMerge) => { const v = cells[um.header]; return typeof v === "string" && v.trim() ? v.trim() : um.default; };
+export function mergeByUnit(current: RawRow[], incoming: RawRow[], um: UnitMerge): { rows: RawRow[]; info: UnitMergeInfo } {
+  const units = [...new Set(incoming.map((r) => unitOf(r.cells, um)))];
+  const kept = current.filter((r) => !units.includes(unitOf(r.cells, um))).map((r) => ({ ...r, cells: { ...r.cells, [um.header]: unitOf(r.cells, um) } }));
+  const keptUnits = [...new Set(kept.map((r) => unitOf(r.cells, um)))];
+  // Kept units first in the order they were stored, then the file's rows.
+  const rows = [...kept, ...incoming].map((r, i) => ({ row: i + 2, cells: r.cells }));
+  return { rows, info: { units, kept: keptUnits, rows: rows.length, previousRows: current.length } };
+}
+/** Secondary sheets merged the same way: rows tagged with a unit the file brings are replaced, the others kept. */
+export function mergeAuxByUnit(previous: Record<string, AuxSheet> | null | undefined, next: Record<string, AuxSheet>, units: string[], um: UnitMerge): Record<string, AuxSheet> {
+  const out: Record<string, AuxSheet> = { ...next };
+  for (const [id, prev] of Object.entries(previous ?? {})) {
+    const keep = prev.rows.filter((r) => !units.includes(typeof r.unit === "string" && r.unit ? r.unit : um.default)).map((r) => ({ ...r, unit: typeof r.unit === "string" && r.unit ? r.unit : um.default }));
+    if (!keep.length) continue;
+    const cur = out[id];
+    const columns = cur?.columns ?? (prev.columns.some((c) => c.id === "unit") ? prev.columns : [{ id: "unit", label: "Unit", type: "string" as const }, ...prev.columns]);
+    out[id] = { ...(cur ?? prev), columns, rows: [...keep, ...(cur?.rows ?? [])] };
+  }
+  return out;
 }
 
 async function currentRows(project: ProjectSummary): Promise<RawRow[]> {
@@ -131,6 +165,15 @@ export async function addUpload(input: AddUploadInput): Promise<AddUploadResult>
     if (months.expected && !months.months.includes(months.expected) && !input.confirm) return { status: "confirm-month", months };
     sheet = { ...sheet, rows: merged.rows, totalRowsInSheet: merged.rows.length + 1 };
   }
+  // Projects with business units: the file replaces its own units' rows only.
+  const unitMerge = unitMergeOf(project.settings);
+  let units: UnitMergeInfo | undefined;
+  if (unitMerge) {
+    if (sheet.name !== project.schemaMap.sheet) throw new Error(`This file does not look like the ${project.schemaMap.sheet?.toLowerCase() ?? "data"} sheet the dashboard reads.`);
+    const merged = mergeByUnit(await currentRows(project), sheet.rows, unitMerge);
+    units = merged.info;
+    sheet = { ...sheet, rows: merged.rows, totalRowsInSheet: merged.rows.length + 1 };
+  }
   const diff = diffSchema(project.schemaMap, sheet);
   const payload = describeDiff(diff, sheet);
   if (payload.needsConfirmation && !input.confirm) return { status: "needs-confirmation", diff: payload };
@@ -150,12 +193,17 @@ export async function addUpload(input: AddUploadInput): Promise<AddUploadResult>
     id: uploadId, projectId: project.id, versionNo, fileName: input.fileName, fileSize: input.buffer.length, fileSha256: sha256(input.buffer),
     storageKind: stored.kind, storageRef: stored.ref, fileBytes: stored.bytes, uploadedBy: input.uploadedBy, sheetName: sheet.name,
     rowCount: snapshot.n, excludedCount: snapshot.excluded.length, headers: sheet.headers, schemaSnapshot: schemaMap, snapshot, status: "ready",
-    sheets: auxSheetsFor(typeof project.settings.template === "string" ? project.settings.template : undefined, workbook, schemaMap),
+    sheets: await (async () => {
+      const next = auxSheetsFor(typeof project.settings.template === "string" ? project.settings.template : undefined, workbook, schemaMap);
+      if (!unitMerge || !units || !project.currentUploadId) return next;
+      const prev = await db().select({ sheets: schema.uploads.sheets }).from(schema.uploads).where(eq(schema.uploads.id, project.currentUploadId)).limit(1);
+      return mergeAuxByUnit(prev[0]?.sheets as Record<string, AuxSheet> | null, next, units.units, unitMerge);
+    })(),
   });
   const rows = sheet.rows.map((r) => ({ uploadId, rowNo: r.row, cells: r.cells }));
   for (let i = 0; i < rows.length; i += 500) await db().insert(schema.uploadRows).values(rows.slice(i, i + 500));
   await db().update(schema.projects).set({ currentUploadId: uploadId, updatedAt: new Date(), ...(schemaChanged ? { schemaMap } : {}), ...(layoutChanged ? { layout } : {}) }).where(eq(schema.projects.id, project.id));
-  return { status: "created", uploadId, versionNo, rows: snapshot.n, excluded: snapshot.excluded.length, schemaChanged, diff: payload, ...(months ? { months } : {}) };
+  return { status: "created", uploadId, versionNo, rows: snapshot.n, excluded: snapshot.excluded.length, schemaChanged, diff: payload, ...(months ? { months } : {}), ...(units ? { units } : {}) };
 }
 
 /** Roll back (or forward) to a stored version. */

@@ -67,7 +67,7 @@ export function UploadFlow({ projectId, onDone, locked, nextMonth, monthAction =
     if (res.status === 409) { setPending({ file, diff: json.diff }); setMapping(Object.fromEntries((json.diff as DiffPayload).added.map((a) => [a.header, "new"]))); return; }
     if (!res.ok) { setError(json.error ?? "Upload failed"); return; }
     setPending(null); setMonthAsk(null);
-    setToast(json.months ? monthToast(json.months as MonthMerge, json.versionNo) : `Version ${json.versionNo} loaded · ${json.rows} rows${json.schemaChanged ? " · schema updated" : ""}`);
+    setToast(json.months ? monthToast(json.months as MonthMerge, json.versionNo) : json.units ? `${(json.units.units as string[]).join(" and ")} updated${(json.units.kept as string[]).length ? ` · ${(json.units.kept as string[]).join(" and ")} kept as it was` : ""} · version ${json.versionNo}` : `Version ${json.versionNo} loaded · ${json.rows} rows${json.schemaChanged ? " · schema updated" : ""}`);
     onDone(json as UploadOutcome);
   }, [projectId, onDone]);
 

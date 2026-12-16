@@ -200,25 +200,23 @@ body {
    Soft grey canvas, a floating white sidebar, white cards with large radii, monochrome charts and one inverted headline
    card. Dark mode inverts canvas and cards. Colour is kept for meaning only (good/bad status). */
 [data-ui="v4"] {
-  --bg: #ffffff; --bg-elev: #ffffff; --bg-sunk: #f3f3f5; --bg-hover: #f1f1f3; --line: #e8e8eb; --line-strong: #c9c9ce;
-  --ink: #111113; --ink-2: #3a3a3d; --ink-3: #6e6e73; --ink-4: #9d9da3;
-  --accent: #111113; --accent-ink: #ffffff; --accent-wash: rgba(17, 17, 19, 0.07);
-  --c1: #111113; --c2: #8e8e93; --c3: #c7c7cc; --c4: #4a4a4e; --c5: #aeaeb2; --c6: #636366;
-  --seq-1: #ececee; --seq-2: #d1d1d6; --seq-3: #aeaeb2; --seq-4: #8e8e93; --seq-5: #636366; --seq-6: #3a3a3c; --seq-7: #111113;
-  --spark: #b4b4ba; --neutral-mark: #c7c7cc;
-  --v4-canvas: #e7e7ea; --v4-card-shadow: 0 1px 2px rgba(17, 17, 19, 0.04), 0 22px 44px -34px rgba(17, 17, 19, 0.35);
-  --v4-solid: #0f0f10; --v4-solid-ink: #ffffff; --v4-solid-sub: rgba(255, 255, 255, 0.62); --v4-mini: #ffffff; --v4-mini-ink: #111113; --v4-mini-on: #cfcfd4;
+  --bg: #ffffff; --bg-elev: #ffffff; --bg-sunk: #f4f5fa; --bg-hover: #f1f2f8; --line: #e6e8f0; --line-strong: #c6cad8;
+  --ink: #141824; --ink-2: #3a4052; --ink-3: #697086; --ink-4: #9aa0b3;
+  --accent: #4f46e5; --accent-ink: #ffffff; --accent-wash: rgba(79, 70, 229, 0.1);
+  --c1: #16a06a; --c2: #f07c1e; --c3: #4f6bed; --c4: #e5487d; --c5: #8b5cf6; --c6: #14a3c7;
+  --seq-1: #e4e9fd; --seq-2: #c3cdfa; --seq-3: #9badf5; --seq-4: #6f88ee; --seq-5: #4f6bed; --seq-6: #3a50c4; --seq-7: #283a93;
+  --spark: #a9b0c4; --neutral-mark: #c9cdd9; --pos: #12935f; --neg: #d6434f; --warn: #b26a00; --warn-mark: #f0a43a;
+  --v4-canvas: #eef0f6; --v4-card-shadow: 0 1px 2px rgba(20, 24, 36, 0.04), 0 22px 44px -34px rgba(20, 24, 36, 0.4);
+  --v4-solid-ink: #ffffff; --v4-solid-sub: rgba(255, 255, 255, 0.78); --v4-mini: rgba(255, 255, 255, 0.16); --v4-mini-ink: #ffffff; --v4-mini-on: #ffffff;
   --radius: 24px;
 }
 :root[data-theme="dark"] [data-ui="v4"] {
-  --bg: #161618; --bg-elev: #161618; --bg-sunk: #1e1e21; --bg-hover: #222226; --line: #26262a; --line-strong: #3d3d42;
-  --ink: #f2f2f3; --ink-2: #c9c9ce; --ink-3: #94949a; --ink-4: #66666c;
-  --accent: #f2f2f3; --accent-ink: #111113; --accent-wash: rgba(242, 242, 243, 0.1);
-  --c1: #f2f2f3; --c2: #8e8e93; --c3: #48484a; --c4: #c7c7cc; --c5: #636366; --c6: #aeaeb2;
-  --seq-1: #1f1f22; --seq-2: #3a3a3c; --seq-3: #48484a; --seq-4: #636366; --seq-5: #8e8e93; --seq-6: #c7c7cc; --seq-7: #f2f2f3;
-  --spark: #55555b; --neutral-mark: #4a4a4f;
-  --v4-canvas: #0b0b0c; --v4-card-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 24px 48px -32px rgba(0, 0, 0, 0.9);
-  --v4-solid: #f2f2f3; --v4-solid-ink: #111113; --v4-solid-sub: rgba(17, 17, 19, 0.6); --v4-mini: #1c1c1f; --v4-mini-ink: #f2f2f3; --v4-mini-on: #48484a;
+  --bg: #151823; --bg-elev: #151823; --bg-sunk: #1b1f2c; --bg-hover: #212637; --line: #262b3b; --line-strong: #3b4257;
+  --ink: #eef0f6; --ink-2: #c5cada; --ink-3: #9096ab; --ink-4: #646a80;
+  --c1: #2fc489; --c2: #ff9a45; --c3: #7b91ff; --c4: #ff6f9c; --c5: #a98bff; --c6: #3cc4e6;
+  --seq-1: #1d2440; --seq-2: #26326a; --seq-3: #33479a; --seq-4: #4a62c9; --seq-5: #6f88ee; --seq-6: #9badf5; --seq-7: #c3cdfa;
+  --spark: #4b5269; --neutral-mark: #474e63; --pos: #35c98a; --neg: #ff6b74; --warn: #f0b04a; --warn-mark: #f0a43a;
+  --v4-canvas: #0c0e15; --v4-card-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04), 0 24px 48px -32px rgba(0, 0, 0, 0.9);
 }
 .v4-canvas { background: radial-gradient(1200px 700px at 30% -10%, rgba(255, 255, 255, 0.85), transparent 60%), var(--v4-canvas); color: var(--ink); }
 :root[data-theme="dark"] .v4-canvas { background: radial-gradient(1200px 700px at 30% -10%, rgba(255, 255, 255, 0.05), transparent 60%), var(--v4-canvas); }
@@ -259,22 +257,28 @@ body {
 [data-ui="v4"] thead.bg-bg { background: var(--bg-elev); }
 [data-ui="v4"] .spot-card, [data-ui="v4"] .ticket { background: var(--bg-sunk); border-color: transparent; border-radius: 18px; }
 [data-ui="v4"] .react-grid-item.react-grid-placeholder { border-radius: 26px; }
-/* The inverted headline card and the solid cards */
-.hero-card { background: var(--v4-solid, var(--ink)) !important; color: var(--v4-solid-ink, var(--bg)); }
-.hero-card .hero-sub, .hero-card .hero-title { color: var(--v4-solid-sub, inherit); }
-.hero-card .hero-title { color: var(--v4-solid-ink, inherit); }
-.hero-card .hero-aside { border-left: 1px solid color-mix(in oklab, var(--v4-solid-ink, var(--bg)) 22%, transparent); }
-.hero-track { background: color-mix(in oklab, var(--v4-solid-ink, var(--bg)) 22%, transparent); }
-.hero-fill { background: var(--v4-solid-ink, var(--bg)); }
-.hero-clear { background: var(--v4-mini, var(--bg)); color: var(--v4-mini-ink, var(--ink)); }
-.hero-mini { background: var(--v4-mini, var(--bg)); color: var(--v4-mini-ink, var(--ink)); transition: background 160ms ease, transform 160ms ease; }
-.hero-mini:not(:disabled):hover { transform: translateY(-2px); }
-.hero-mini-on { background: var(--v4-mini-on, var(--bg-sunk)); }
-.solid-card { background: var(--v4-solid, var(--ink)); color: var(--v4-solid-ink, var(--bg)); box-shadow: var(--v4-card-shadow, none); transition: transform 180ms ease, opacity 180ms ease; }
+/* The headline card in the page's colour, and the stream cards tinted in their own colours */
+.hero-card { background: radial-gradient(90% 120% at 100% 0%, rgba(255, 255, 255, 0.22) 0%, transparent 60%), linear-gradient(150deg, var(--accent), color-mix(in oklab, var(--accent) 62%, #0b1020)) !important; color: var(--v4-solid-ink, #fff); }
+.hero-card .hero-sub { color: var(--v4-solid-sub, rgba(255, 255, 255, 0.78)); }
+.hero-card .hero-title { color: var(--v4-solid-ink, #fff); }
+.hero-card .hero-aside { border-left: 1px solid rgba(255, 255, 255, 0.28); }
+.hero-track { background: rgba(255, 255, 255, 0.24); }
+.hero-fill { background: #ffffff; }
+.hero-clear { background: #ffffff; color: var(--accent); }
+.hero-mini { background: var(--v4-mini, rgba(255, 255, 255, 0.16)); color: var(--v4-mini-ink, #fff); transition: background 160ms ease, transform 160ms ease, color 160ms ease; }
+.hero-mini:not(:disabled):hover { transform: translateY(-2px); background: rgba(255, 255, 255, 0.26); }
+.hero-mini-on, .hero-mini-on:not(:disabled):hover { background: #ffffff; color: var(--accent); }
+.hero-trend-area { fill: rgba(255, 255, 255, 0.16) !important; }
+.hero-trend-line { stroke: #ffffff !important; }
+.solid-card { --tone: var(--accent); background: linear-gradient(160deg, color-mix(in oklab, var(--tone) 16%, var(--bg-elev, #fff)), color-mix(in oklab, var(--tone) 6%, var(--bg-elev, #fff))); color: var(--ink); box-shadow: var(--v4-card-shadow, none), inset 0 0 0 1px color-mix(in oklab, var(--tone) 22%, transparent); transition: transform 180ms ease, opacity 180ms ease; }
 .solid-card:not(:disabled):hover { transform: translateY(-2px); }
-.solid-card-on { box-shadow: 0 0 0 3px var(--v4-mini-on, var(--accent)), var(--v4-card-shadow, none); }
-.solid-card .solid-sub { color: var(--v4-solid-sub, inherit); }
-.solid-card .solid-dot { background: var(--v4-solid-ink, var(--bg)); }
+.solid-card-on { box-shadow: 0 0 0 2px var(--tone), var(--v4-card-shadow, none); }
+.solid-card .solid-sub { color: var(--ink-3); }
+.solid-card .solid-dot { background: var(--tone); }
+.solid-card [class*="relative inline-flex"] { color: var(--tone); }
+.v4-switch { background: var(--bg-elev); box-shadow: var(--v4-card-shadow); }
+.v4-switch-opt { color: var(--ink-2); transition: background 160ms ease, color 160ms ease; }
+.v4-switch-opt:not(.v4-switch-on):hover { background: var(--bg-hover); color: var(--ink); }
 @media (max-width: 720px) { [data-ui="v4"] .kpi-value { font-size: 30px; } [data-ui="v4"] .tile { border-radius: 22px; } .hero-card .hero-value { font-size: 38px; } }
 .hero-trend-area { fill: color-mix(in oklab, var(--v4-solid-ink, var(--bg)) 12%, transparent); }
 .hero-trend-line { stroke: var(--v4-solid-ink, var(--bg)); stroke-width: 2; stroke-linejoin: round; }

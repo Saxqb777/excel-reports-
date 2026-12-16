@@ -4,6 +4,7 @@ import { parseLooseDate } from "@/lib/excel/parse";
 import { buildValueMap } from "@/lib/schema/infer";
 import type { MetricSpec } from "@/lib/engine/metrics";
 import type { Layout, Widget } from "@/lib/dashboard/types";
+import { BMB_STREAM, BMB_UNIT, SHEET_RATE, bmbOtherSheets, isBmbExportSheet, readBmb, type BmbResult } from "./bmb";
 
 /**
  * Savings report: a workbook with one sheet per stream of logistics savings (sea port clearance, road border clearance,
@@ -31,11 +32,15 @@ const H = {
   prev: "Previous agent", cur: "Current agent", change: "Agent change", initiative: "Initiative", description: "Description",
   oldFee: "Old fee (AED)", newFee: "New fee (AED)", savings: "Savings (AED)", feeChange: "Fee change", units: "Trucks or containers",
   exclude: "Excluded because", notes: "Corrections",
+  team: "Unit", status: "Cost status", budgetUsd: "Budget (USD)", spentUsd: "Spent (USD)", savingsUsd: "Savings (USD)", blContainers: "Containers on the BL",
 } as const;
+/** The business unit of the AAFB logistics team's savings report. */
+export const AAFB_UNIT = "Al Ain Food";
+export const UNIT_ORDER = [AAFB_UNIT, BMB_UNIT];
 const HEADERS: string[] = Object.values(H);
 
-export const STREAMS = { road: "Road border clearance", sea: "Sea port clearance", spare: "Spare parts clearance", inhouse: "In-house customs work" } as const;
-const STREAM_ORDER: string[] = [STREAMS.road, STREAMS.sea, STREAMS.spare, STREAMS.inhouse];
+export const STREAMS = { road: "Road border clearance", sea: "Sea port clearance", spare: "Spare parts clearance", inhouse: "In-house customs work", bmb: BMB_STREAM } as const;
+const STREAM_ORDER: string[] = [STREAMS.road, STREAMS.sea, STREAMS.spare, STREAMS.inhouse, STREAMS.bmb];
 
 type Kind = "sea" | "road" | "spare" | "log" | "other";
 interface FeeCol { header: string; component: string }
@@ -55,6 +60,7 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 function mapSheet(sheet: ParsedSheet): SheetMap | null {
+  if (isBmbExportSheet(sheet)) return null;
   const hs = sheet.headers;
   const keys = hs.map(hk);
   const pick = (...tests: ((k: string) => boolean)[]) => { for (const t of tests) { const i = keys.findIndex(t); if (i >= 0) return hs[i]; } return undefined; };
@@ -221,7 +227,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 // ---------- merge ----------
 
 interface SheetResult { map: SheetMap; rows: number; sheetSavings: number; counted: number; countedSavings: number; dupRows: number; dupSavings: number; dupOn: Map<string, number>; mismatchRows: number; mismatchSum: number; dateFixes: number; lateRows: number; lateMax: number | null; zeroRows: number }
-interface MergeInfo { results: SheetResult[]; fees: Map<string, Map<string, { old: number; new: number; lines: number }>>; summary: { title: string; total: number }[] }
+interface MergeInfo { results: SheetResult[]; fees: Map<string, Map<string, { old: number; new: number; lines: number }>>; summary: { title: string; total: number }[]; bmb: BmbResult | null; others: Record<string, ColumnValue>[] }
 const merged = new WeakMap<ParsedSheet, MergeInfo>();
 
 export function savingsSheets(wb: ParsedWorkbook): SheetMap[] {
@@ -232,7 +238,8 @@ export function savingsSheets(wb: ParsedWorkbook): SheetMap[] {
 export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
   if (wb.sheets.some((s) => s.name === SAVINGS_SHEET)) return wb;
   const maps = savingsSheets(wb);
-  if (maps.length === 0) return wb;
+  const bmbSheet = wb.sheets.find((s) => s.name !== SAVINGS_SHEET && isBmbExportSheet(s));
+  if (maps.length === 0 && !bmbSheet) return wb;
   // The most common year across the dates, for month labels on rows without a date.
   const years = new Map<number, number>();
   for (const m of maps) for (const r of m.sheet.rows) { const t = m.cols.date ? toMs(r.cells[m.cols.date] ?? null) : null; if (t) { const y = new Date(t).getUTCFullYear(); years.set(y, (years.get(y) ?? 0) + 1); } }
@@ -343,14 +350,38 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
         [H.feeChange]: oldFee !== null && newFee !== null ? `${fmt(oldFee)} → ${fmt(newFee)}` : null,
         [H.units]: perTruck.has(m) && oldFee ? Math.max(1, Math.round(oldFee / perTruck.get(m)!)) : 1,
         [H.exclude]: exclude, [H.notes]: notes.length ? JSON.stringify(notes) : null,
+        [H.team]: AAFB_UNIT, [H.status]: null, [H.budgetUsd]: null, [H.spentUsd]: null, [H.savingsUsd]: null, [H.blContainers]: null,
       };
       rows.push({ row: ++n, cells });
     });
     results.push(res);
   }
 
+  // BMB export freight: one line per container, the BL's budget, cost and saving spread over its containers.
+  const bmb = bmbSheet ? readBmb(bmbSheet) : null;
+  if (bmb) for (const b of bmb.rows) {
+    const aed = (x: number | null) => (x === null ? null : Math.round(x * SHEET_RATE * 100) / 100);
+    const cur = b.carrier ? `${b.carrier}${b.forwarder ? ` (${b.forwarder})` : ""}` : null;
+    const counted = b.savingUsd !== null;
+    const month = b.date === null ? null : Date.UTC(new Date(b.date).getUTCFullYear(), new Date(b.date).getUTCMonth(), 1);
+    const cells: Record<string, RawCell> = {
+      [H.line]: b.line, [H.stream]: BMB_STREAM, [H.source]: bmb.sheetName, [H.sheetRow]: String(b.sheetRow),
+      [H.date]: b.date === null ? null : new Date(b.date).toISOString(), [H.month]: month === null ? null : new Date(month).toISOString(),
+      [H.bu]: BMB_UNIT, [H.direction]: "Export", [H.port]: b.pol, [H.route]: b.pol && b.pod ? `${b.pol} → ${titleCase(b.pod.trim())}` : null, [H.country]: b.country,
+      [H.partner]: b.customer, [H.commodity]: b.goods ? titleCase(b.goods) : null, [H.reference]: b.bl, [H.unit]: b.container, [H.team]: BMB_UNIT, [H.boe]: null,
+      [H.prev]: "Approved budget", [H.cur]: cur, [H.change]: cur ? `Budget → ${cur}` : null,
+      [H.initiative]: b.status === "Invoiced" ? "Export freight under the approved budget" : b.status === "Agreed rate, not invoiced yet" ? "Agreed freight rate under the budget" : "Freight cost not recorded yet",
+      [H.description]: b.invoice ? `Invoice ${b.invoice}` : null,
+      [H.oldFee]: counted ? aed(b.budgetUsd) : null, [H.newFee]: counted ? aed(b.spentUsd) : null, [H.savings]: counted ? aed(b.savingUsd) : null,
+      [H.feeChange]: counted && b.budgetUsd !== null && b.spentUsd !== null ? `${fmt(b.budgetUsd)} → ${fmt(b.spentUsd)} USD` : null,
+      [H.units]: 1, [H.exclude]: null, [H.notes]: b.notes.length ? JSON.stringify(b.notes) : null,
+      [H.status]: b.status, [H.budgetUsd]: b.budgetUsd === null ? null : Math.round(b.budgetUsd * 100) / 100, [H.spentUsd]: b.spentUsd === null ? null : Math.round(b.spentUsd * 100) / 100,
+      [H.savingsUsd]: b.savingUsd === null ? null : Math.round(b.savingUsd * 100) / 100, [H.blContainers]: b.containers,
+    };
+    rows.push({ row: ++n, cells });
+  }
   const sheet: ParsedSheet = { name: SAVINGS_SHEET, headerRow: 1, headers: HEADERS, rows, stats: statsFor(HEADERS, rows), validations: {}, totalRowsInSheet: rows.length + 1 };
-  merged.set(sheet, { results, fees, summary: summaryTotals(wb) });
+  merged.set(sheet, { results, fees, summary: summaryTotals(wb), bmb, others: bmb ? bmbOtherSheets(wb) : [] });
   return { ...wb, sheets: [sheet, ...wb.sheets], primary: 0 };
 }
 
@@ -476,12 +507,25 @@ export function savingsAux(wb: ParsedWorkbook): Record<string, AuxSheet> {
     if (r.lateRows) notes.push(`${fmt(r.lateRows)} rows are dated in a later month than their Month column (latest ${new Date(r.lateMax!).toISOString().slice(0, 10).split("-").reverse().join("/")}); they are counted in the month the Month column gives.`);
     if (r.zeroRows) notes.push(`${fmt(r.zeroRows)} rows show no saving (the same fee before and after); they stay in the counts.`);
     if (r.dateFixes) notes.push(`${fmt(r.dateFixes)} dates were corrected (day and month swapped, checked against the Month column, or a mistyped year); each is listed on the Data quality page.`);
-    recon.push({ sheet: r.map.label, rows: r.rows, sheet_savings: r.sheetSavings, summary, duplicates: r.dupRows || null, duplicate_savings: r.dupSavings || null, counted: r.counted, counted_savings: r.countedSavings, note: notes.join(" ") || "Ties out." });
+    recon.push({ unit: AAFB_UNIT, sheet: r.map.label, rows: r.rows, sheet_savings: r.sheetSavings, summary, duplicates: r.dupRows || null, duplicate_savings: r.dupSavings || null, counted: r.counted, counted_savings: r.countedSavings, note: notes.join(" ") || "Ties out." });
     tot.rows += r.rows; tot.sheet += r.sheetSavings; tot.dup += r.dupRows; tot.dupSav += r.dupSavings; tot.counted += r.counted; tot.countedSav += r.countedSavings;
     if (summary !== null) { tot.summary += summary; tot.hasSummary = true; }
   }
-  recon.push({ sheet: "All sheets", rows: tot.rows, sheet_savings: tot.sheet, summary: tot.hasSummary ? tot.summary : null, duplicates: tot.dup || null, duplicate_savings: tot.dupSav || null, counted: tot.counted, counted_savings: tot.countedSav, note: tot.hasSummary ? `Adding up the SUMMARY pivots gives ${fmt(tot.summary)}; the dashboard counts ${fmt(tot.countedSav)}.` : "" });
+  if (info.results.length) recon.push({ unit: AAFB_UNIT, sheet: "All Al Ain Food sheets", rows: tot.rows, sheet_savings: tot.sheet, summary: tot.hasSummary ? tot.summary : null, duplicates: tot.dup || null, duplicate_savings: tot.dupSav || null, counted: tot.counted, counted_savings: tot.countedSav, note: tot.hasSummary ? `Adding up the SUMMARY pivots gives ${fmt(tot.summary)}; the dashboard counts ${fmt(tot.countedSav)}.` : "" });
 
+  // BMB: the export sheet against the recomputed savings, and the sheets that hold costs but no savings.
+  if (info.bmb) {
+    const b = info.bmb;
+    const usdFmt = (x: number) => `${fmt(x)} USD`;
+    const notes = [
+      `Savings are in USD on the sheet (approved freight budget minus total spent, on each BL's first container); shown here in AED at the sheet's own rate of ${SHEET_RATE}.`,
+      `The sheet adds up to ${usdFmt(b.sheetSaving)}; recomputed from the invoices it is ${usdFmt(b.counted)}. Every difference is listed on the Data quality page.`,
+      `${b.byStatus["Invoiced"].containers} containers are invoiced (${usdFmt(b.byStatus["Invoiced"].saving)}); ${b.byStatus["Agreed rate, not invoiced yet"].containers} have an agreed rate but no invoice yet (${usdFmt(b.byStatus["Agreed rate, not invoiced yet"].saving)}); ${b.byStatus["No cost recorded yet"].containers} have no cost recorded and count no saving.`,
+      ...b.notes,
+    ];
+    recon.push({ unit: BMB_UNIT, sheet: b.sheetName, rows: b.containers, sheet_savings: Math.round(b.sheetSaving * SHEET_RATE), summary: null, duplicates: null, duplicate_savings: null, counted: b.containers, counted_savings: Math.round(b.counted * SHEET_RATE), note: notes.join(" ") });
+    recon.push(...info.others);
+  }
   const feeRows = (streams?: string[]) => {
     const out: Record<string, ColumnValue>[] = [];
     for (const s of STREAM_ORDER.concat([...info.fees.keys()].filter((k) => !STREAM_ORDER.includes(k)))) {
@@ -489,7 +533,7 @@ export function savingsAux(wb: ParsedWorkbook): Record<string, AuxSheet> {
       const byComp = info.fees.get(s);
       if (!byComp) continue;
       const comps = [...byComp.entries()].sort((a, b) => (b[1].old - b[1].new) - (a[1].old - a[1].new));
-      for (const [comp, e] of comps) out.push({ stream: s, component: comp, before: e.old, after: e.new, difference: e.old - e.new, cut: e.old ? (e.old - e.new) / e.old : null, lines: e.lines });
+      for (const [comp, e] of comps) out.push({ unit: AAFB_UNIT, stream: s, component: comp, before: e.old, after: e.new, difference: e.old - e.new, cut: e.old ? (e.old - e.new) / e.old : null, lines: e.lines });
     }
     return out;
   };
@@ -502,7 +546,7 @@ export function savingsAux(wb: ParsedWorkbook): Record<string, AuxSheet> {
     reconciliation: {
       id: "reconciliation", label: "How the numbers tie to the workbook",
       columns: [
-        { id: "sheet", label: "Sheet", type: "string" }, int("rows", "Rows"), money("sheet_savings", "Savings on the sheet (AED)"),
+        { id: "unit", label: "Unit", type: "string" }, { id: "sheet", label: "Sheet", type: "string" }, int("rows", "Rows"), money("sheet_savings", "Savings on the sheet (AED)"),
         money("summary", "SUMMARY pivot (AED)"), int("duplicates", "Repeated rows"), money("duplicate_savings", "Repeated (AED)"),
         int("counted", "Rows counted"), money("counted_savings", "Counted (AED)"), { id: "note", label: "Note", type: "string", wrap: true },
       ],
@@ -543,13 +587,19 @@ const SPEC: Record<string, Spec> = {
   [H.change]: { id: "agent_change", label: "Change", type: "string", role: "dimension" },
   [H.initiative]: { id: "initiative", label: "What changed", type: "string", role: "dimension" },
   [H.description]: { id: "description", type: "string", role: "text", hidden: true },
-  [H.oldFee]: { id: "old_fee", type: "number", role: "measure", semantic: "amount", format: "currency", currency: CURRENCY },
-  [H.newFee]: { id: "new_fee", type: "number", role: "measure", semantic: "amount", format: "currency", currency: CURRENCY },
-  [H.savings]: { id: "savings", type: "number", role: "measure", semantic: "amount", format: "currency", currency: CURRENCY },
+  [H.oldFee]: { id: "old_fee", type: "number", role: "measure", semantic: "amount", format: "currency", currency: CURRENCY, aggregate: "sum" },
+  [H.newFee]: { id: "new_fee", type: "number", role: "measure", semantic: "amount", format: "currency", currency: CURRENCY, aggregate: "sum" },
+  [H.savings]: { id: "savings", type: "number", role: "measure", semantic: "amount", format: "currency", currency: CURRENCY, aggregate: "sum" },
   [H.feeChange]: { id: "fee_change", label: "Fee before → after (AED)", type: "string", role: "dimension" },
-  [H.units]: { id: "units", label: "Trucks or containers", type: "number", role: "measure", format: "integer" },
+  [H.units]: { id: "units", label: "Trucks or containers", type: "number", role: "measure", format: "integer", aggregate: "sum" },
   [H.exclude]: { id: "exclude_reason", type: "string", role: "text", hidden: true },
   [H.notes]: { id: "notes", type: "string", role: "text", hidden: true },
+  [H.team]: { id: "team", label: "Business unit", type: "string", role: "dimension", order: UNIT_ORDER },
+  [H.status]: { id: "cost_status", label: "Cost status", type: "string", role: "dimension", order: ["Invoiced", "Agreed rate, not invoiced yet", "No cost recorded yet"] },
+  [H.budgetUsd]: { id: "budget_usd", label: "Budget (USD)", type: "number", role: "measure", format: "currency", currency: "USD", noAnomalies: true, aggregate: "sum" },
+  [H.spentUsd]: { id: "spent_usd", label: "Spent (USD)", type: "number", role: "measure", format: "currency", currency: "USD", noAnomalies: true, aggregate: "sum" },
+  [H.savingsUsd]: { id: "savings_usd", label: "Savings (USD)", type: "number", role: "measure", format: "currency", currency: "USD", noAnomalies: true, aggregate: "sum" },
+  [H.blContainers]: { id: "bl_containers", label: "Containers on the BL", type: "number", role: "measure", format: "integer", aggregate: "max", hidden: true, noAnomalies: true },
 };
 
 export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaMap {
@@ -563,7 +613,7 @@ export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaM
     return f;
   });
   fields.push({ id: "month_label", label: "Month", source: null, type: "string", role: "dimension", semantic: "period", derived: { kind: "monthLabel", from: "month" } });
-  fields.push({ id: "latest", label: "Latest month", source: null, type: "string", role: "dimension", order: ["Latest month", "Earlier"], hidden: true, derived: { kind: "latestPeriod", from: "month", unit: "month" } });
+  fields.push({ id: "latest", label: "Latest month", source: null, type: "string", role: "dimension", order: ["Latest month", "Earlier"], hidden: true, derived: { kind: "latestPeriod", from: "month", unit: "month", per: "team", notFuture: true } });
   return { ...inferred, sheet: SAVINGS_SHEET, fields, idField: "line", primaryDate: "date", excludeField: "exclude_reason", noteField: "notes" };
 }
 
@@ -587,28 +637,36 @@ const page = (id: string, title: string, widgets: Widget[], grid: Grid) => ({ id
 export function savingsLayout(): Layout {
   const regCols = (extra: string[]) => ["line", "date", ...extra, "old_fee", "new_fee", "savings"];
   const SPARE: FilterExpr = { field: "stream", op: "eq", value: STREAMS.spare };
+  const BMBX: FilterExpr = { field: "stream", op: "eq", value: STREAMS.bmb };
   const INHOUSE: FilterExpr = { field: "stream", op: "eq", value: STREAMS.inhouse };
   const LATEST: FilterExpr = { field: "latest", op: "eq", value: "Latest month" };
   const IMPORT: FilterExpr = { field: "direction", op: "eq", value: "Import" };
   const EXPORT: FilterExpr = { field: "direction", op: "in", value: ["Export", "Re-export"] };
+  const AAFB: FilterExpr = { field: "team", op: "eq", value: AAFB_UNIT };
+  const BMB: FilterExpr = { field: "team", op: "eq", value: BMB_UNIT };
+  const BMB_INV: FilterExpr = { and: [BMB, { field: "cost_status", op: "eq", value: "Invoiced" }] };
+  const BMB_AGREED: FilterExpr = { and: [BMB, { field: "cost_status", op: "eq", value: "Agreed rate, not invoiced yet" }] };
+  const BMB_COSTED: FilterExpr = { and: [BMB, { field: "cost_status", op: "neq", value: "No cost recorded yet" }] };
+  const usdSum = (field: string, filter?: FilterExpr): MetricSpec => ({ agg: "sum", field, format: "currency", currency: "USD", ...(filter ? { filter } : {}) });
   const overview = page("overview", "Overview", [
-    { id: "hero", type: "hero", title: "Total savings", metric: sav(), caption: "AED saved on clearance fees", aside: { metric: cnt(), label: "clearances counted" }, progress: { metric: cut(), label: "of the old fees cut" }, trend: { dateField: "month", unit: "month" },
-      tiles: [{ label: "Road", metric: sav(ROAD), onClick: ROAD }, { label: "Sea", metric: sav(SEA), onClick: SEA }, { label: "Spares & in-house", metric: sav(OTHER), onClick: OTHER }] },
-    { id: "monthly", type: "bar", title: "Savings by month", subtitle: "AED by stream; click a month to filter", dimension: "month_label", metric: sav(), stackBy: "stream", sort: "date", colorBy: "categorical", orientation: "vertical" },
-    { id: "rings", type: "rings", title: "Where it comes from", subtitle: "Share of savings", dimension: "stream", metric: sav(), topN: 4, headline: { metric: cut(), label: "of the old fees cut" } },
+    { id: "hero", type: "hero", title: "Total savings", metric: { ...sav(), decimals: 2 }, caption: "AED saved on logistics costs", aside: { metric: units(), label: "trucks and containers" }, progress: { metric: cut(), label: "of the old cost cut" }, trend: { dateField: "month", unit: "month" },
+      tiles: [{ label: AAFB_UNIT, metric: sav(AAFB), onClick: AAFB }, { label: BMB_UNIT, metric: sav(BMB), onClick: BMB }, { label: "Latest month", metric: sav(LATEST), onClick: LATEST }] },
+    { id: "monthly", type: "bar", title: "Savings by month", subtitle: "AED by unit", dimension: "month_label", metric: sav(), stackBy: "team", sort: "date", colorBy: "categorical", orientation: "vertical" },
+    { id: "rings", type: "rings", title: "Where it comes from", subtitle: "Share of savings", dimension: "stream", metric: sav(), topN: 5, colors: { [STREAMS.road]: "var(--c1)", [STREAMS.sea]: "var(--c3)", [STREAMS.spare]: "var(--c5)", [STREAMS.inhouse]: "var(--c6)", [STREAMS.bmb]: "var(--c2)" }, headline: { metric: cut(), label: "of the old cost cut" } },
     { id: "insights", type: "insights", title: "What changed since the last update" },
-    { id: "kpi_latest", type: "kpi", title: "Saved in the latest month", metric: sav(LATEST), good: "up", onClick: LATEST, secondary: { metric: cnt(LATEST), label: "clearances" } },
-    { id: "kpi_before", type: "kpi", title: "Fees before the change", metric: fee("old_fee"), good: "none", secondary: { metric: fee("new_fee"), label: "paid now for the same work" } },
+    { id: "kpi_latest", type: "kpi", title: "Saved in the latest month", metric: sav(LATEST), good: "up", onClick: LATEST, secondary: { metric: cnt(LATEST), label: "lines, each unit's latest month" } },
+    { id: "kpi_before", type: "kpi", title: "Cost before the change", metric: fee("old_fee"), good: "none", secondary: { metric: fee("new_fee"), label: "paid now for the same work" } },
     { id: "kpi_avg", type: "kpi", title: "Average saving", metric: avg("savings"), good: "up", secondary: { metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY }, label: "largest single" } },
     { id: "kpi_units", type: "kpi", title: "Trucks and containers", metric: units(), good: "up", secondary: { metric: { agg: "distinct", field: "partner", format: "integer" }, label: "suppliers and customers" } },
-    { id: "streams", type: "cards", title: "Streams", items: [
-      { label: "Road border clearance", metric: sav(ROAD), ring: cut(ROAD), ringLabel: "fees cut", caption: { metric: units(ROAD), label: "trucks" }, onClick: ROAD },
-      { label: "Sea port clearance", metric: sav(SEA), ring: cut(SEA), ringLabel: "fees cut", caption: { metric: cnt(SEA), label: "containers" }, onClick: SEA },
-      { label: "Spare parts clearance", metric: sav(SPARE), ring: cut(SPARE), ringLabel: "fees cut", caption: { metric: cnt(SPARE), label: "shipments" }, onClick: SPARE },
-      { label: "In-house customs work", metric: sav(INHOUSE), ring: cut(INHOUSE), ringLabel: "fees cut", caption: { metric: cnt(INHOUSE), label: "jobs" }, onClick: INHOUSE },
+    { id: "streams", type: "cards", title: "Streams", hideEmpty: true, items: [
+      { label: "Road border clearance", metric: sav(ROAD), ring: cut(ROAD), ringLabel: "cost cut", caption: { metric: units(ROAD), label: "trucks" }, onClick: ROAD, color: "var(--c1)" },
+      { label: "Sea port clearance", metric: sav(SEA), ring: cut(SEA), ringLabel: "cost cut", caption: { metric: cnt(SEA), label: "containers" }, onClick: SEA, color: "var(--c3)" },
+      { label: "Spare parts clearance", metric: sav(SPARE), ring: cut(SPARE), ringLabel: "cost cut", caption: { metric: cnt(SPARE), label: "shipments" }, onClick: SPARE, color: "var(--c5)" },
+      { label: "In-house customs work", metric: sav(INHOUSE), ring: cut(INHOUSE), ringLabel: "cost cut", caption: { metric: cnt(INHOUSE), label: "jobs" }, onClick: INHOUSE, color: "var(--c6)" },
+      { label: "BMB export freight", metric: sav(BMBX), ring: cut(BMBX), ringLabel: "under budget", caption: { metric: cnt(BMBX), label: "containers" }, onClick: BMBX, color: "var(--c2)" },
     ] },
-    { id: "before_after", type: "line", title: "Cost of the same work, before and after", subtitle: "AED per month: old fees against new fees", dateField: "month", unit: "month", series: [{ label: "Old fees", metric: fee("old_fee"), kind: "bar" }, { label: "New fees", metric: fee("new_fee"), kind: "bar" }] },
-    { id: "changes", type: "bar", title: "Agent changes behind the savings", subtitle: "AED by previous → current agent", dimension: "agent_change", metric: sav(), colorBy: "single", orientation: "horizontal", topN: 6 },
+    { id: "before_after", type: "line", title: "Cost of the same work, before and after", subtitle: "AED per month: old cost (or budget) against what is paid now", dateField: "month", unit: "month", series: [{ label: "Before", metric: fee("old_fee"), kind: "bar" }, { label: "Now", metric: fee("new_fee"), kind: "bar" }] },
+    { id: "changes", type: "bar", title: "Changes behind the savings", subtitle: "AED by previous → current agent or carrier", dimension: "agent_change", metric: sav(), colorBy: "single", orientation: "horizontal", topN: 7 },
     { id: "initiatives", type: "bar", title: "What changed", subtitle: "AED by initiative", dimension: "initiative", metric: sav(), colorBy: "single", orientation: "horizontal", topN: 8 },
   ], [
     { i: "hero", x: 0, y: 0, w: 5, h: 8 }, { i: "monthly", x: 5, y: 0, w: 4, h: 8 }, { i: "rings", x: 9, y: 0, w: 3, h: 8 },
@@ -618,6 +676,27 @@ export function savingsLayout(): Layout {
     { i: "before_after", x: 0, y: 16, w: 7, h: 8 }, { i: "changes", x: 7, y: 16, w: 5, h: 8 },
     { i: "initiatives", x: 0, y: 24, w: 12, h: 7 },
   ]);
+
+  const bmb = { ...page("bmb", "Export freight", [
+    { id: "bmb_hero", type: "hero", title: "BMB export freight savings", metric: sav(BMB), caption: "AED under the approved freight budget", aside: { metric: usdSum("savings_usd", BMB), label: "in US dollars" }, progress: { metric: cut(BMB), label: "under budget" }, trend: { dateField: "month", unit: "month" },
+      tiles: [{ label: "Invoiced", metric: sav(BMB_INV), onClick: { field: "cost_status", op: "eq", value: "Invoiced" } }, { label: "Agreed, not invoiced", metric: sav(BMB_AGREED), onClick: { field: "cost_status", op: "eq", value: "Agreed rate, not invoiced yet" } }, { label: "Containers", metric: cnt(BMB) }] },
+    { id: "bmb_month", type: "bar", title: "Savings by sailing month", subtitle: "AED, invoiced and agreed", dimension: "month_label", metric: sav(BMB), filter: BMB, stackBy: "cost_status", sort: "date", colorBy: "status", orientation: "vertical" },
+    { id: "bmb_budget", type: "kpi", title: "Budget per container", metric: { agg: "avg", field: "budget_usd", format: "currency", currency: "USD", filter: BMB }, good: "none", secondary: { metric: { agg: "avg", field: "spent_usd", format: "currency", currency: "USD", filter: BMB }, label: "spent on average" } },
+    { id: "bmb_per", type: "kpi", title: "Saving per container", metric: { agg: "avg", field: "savings_usd", format: "currency", currency: "USD", filter: BMB }, good: "up", secondary: { metric: { agg: "max", field: "savings_usd", format: "currency", currency: "USD", filter: BMB }, label: "best" } },
+    { id: "bmb_bls", type: "kpi", title: "Shipments (BLs)", metric: { agg: "distinct", field: "reference", format: "integer", filter: BMB }, good: "none", secondary: { metric: cnt(BMB), label: "containers" } },
+    { id: "bmb_pending", type: "kpi", title: "No cost recorded yet", metric: cnt({ and: [BMB, { field: "cost_status", op: "eq", value: "No cost recorded yet" }] }), good: "down", onClick: { field: "cost_status", op: "eq", value: "No cost recorded yet" }, secondary: { metric: cnt(BMB_AGREED), label: "agreed, not invoiced" } },
+    { id: "bmb_country", type: "rings", title: "Destinations", subtitle: "Share of BMB savings", dimension: "country", metric: sav(BMB), filter: BMB_COSTED, topN: 4, colors: { "United States": "var(--c3)", Canada: "var(--c4)" } },
+    { id: "bmb_carrier", type: "bar", title: "Carriers", subtitle: "AED by carrier and forwarder", dimension: "cur_agent", metric: sav(BMB), filter: BMB_COSTED, colorBy: "single", orientation: "horizontal" },
+    { id: "bmb_goods", type: "bar", title: "Products shipped", subtitle: "AED by product", dimension: "commodity", metric: sav(BMB), filter: BMB_COSTED, colorBy: "single", orientation: "horizontal", topN: 8 },
+    { type: "table", id: "bmb_bl", title: "BL by BL", subtitle: "Budget, spend and saving per BL (USD); the sheet books each BL on its first container", filter: BMB, groupBy: "reference", columns: ["reference", "date", "partner", "route", "cur_agent", "units", "budget_usd", "spent_usd", "savings_usd", "savings", "cost_status"], sort: { field: "date", dir: "desc" }, statusField: "cost_status", search: true, pageSize: 30, rowLabel: "BLs" },
+    { type: "table", id: "bmb_lines", title: "Containers", subtitle: "Every container, with its share of the BL", filter: BMB, columns: ["line", "date", "unit_ref", "reference", "partner", "commodity", "route", "budget_usd", "spent_usd", "savings_usd", "cost_status"], sort: { field: "date", dir: "desc" }, statusField: "cost_status", search: true, pageSize: 25 },
+  ], [
+    { i: "bmb_hero", x: 0, y: 0, w: 5, h: 8 }, { i: "bmb_month", x: 5, y: 0, w: 7, h: 8 },
+    { i: "bmb_budget", x: 0, y: 8, w: 3, h: 3 }, { i: "bmb_per", x: 3, y: 8, w: 3, h: 3 }, { i: "bmb_bls", x: 6, y: 8, w: 3, h: 3 }, { i: "bmb_pending", x: 9, y: 8, w: 3, h: 3 },
+    { i: "bmb_country", x: 0, y: 11, w: 4, h: 8 }, { i: "bmb_carrier", x: 4, y: 11, w: 4, h: 8 }, { i: "bmb_goods", x: 8, y: 11, w: 4, h: 8 },
+    { i: "bmb_bl", x: 0, y: 19, w: 12, h: 13 },
+    { i: "bmb_lines", x: 0, y: 32, w: 12, h: 13 },
+  ]), unit: BMB_UNIT };
 
   const road = page("road", "Road", [
     { id: "road_hero", type: "hero", title: "Savings at the Sila border", metric: sav(ROAD), caption: "AED, Al Sahal → Al Gharbeya", aside: { metric: units(ROAD), label: "trucks cleared" }, progress: { metric: cut(ROAD), label: "of the old fees cut" }, trend: { dateField: "month", unit: "month" },
@@ -669,17 +748,17 @@ export function savingsLayout(): Layout {
   ]);
 
   const tie = page("tie", "Reconciliation", [
-    { id: "recon", type: "auxTable", title: "Every sheet against the dashboard", subtitle: "What each sheet holds, what the SUMMARY pivots say, and what is counted here", sheet: "reconciliation", rowLabel: "sheets", pageSize: 20 },
+    { id: "recon", type: "auxTable", title: "Every sheet against the dashboard", subtitle: "What each sheet holds, what its own summary says, and what is counted here", sheet: "reconciliation", columns: ["unit", "sheet", "rows", "sheet_savings", "summary", "duplicates", "counted_savings", "note"], rowLabel: "sheets", pageSize: 20 },
     { id: "fees_all", type: "auxTable", title: "Fee lines, before and after", subtitle: "Every fee charged, by stream (AED); the difference can exceed the stated savings where a sheet leaves a fee out of its savings", sheet: "fee_lines", rowLabel: "fee lines", pageSize: 30 },
     { id: "rates", type: "auxTable", title: "Contract rate cards", subtitle: "Clearance and transport rates on the previous agents' contracts, transcribed from the contract pages pasted in the workbook", sheet: "contract_rates", rowLabel: "rates", pageSize: 60 },
   ], [
-    { i: "recon", x: 0, y: 0, w: 12, h: 19 },
-    { i: "fees_all", x: 0, y: 19, w: 12, h: 9 },
-    { i: "rates", x: 0, y: 28, w: 12, h: 14 },
+    { i: "recon", x: 0, y: 0, w: 12, h: 24 },
+    { i: "fees_all", x: 0, y: 24, w: 12, h: 9 },
+    { i: "rates", x: 0, y: 33, w: 12, h: 14 },
   ]);
 
   const register = page("register", "Register", [
-    { type: "table", id: "register", title: "All savings lines", subtitle: "One line per truck, container or job; the Line column points back to the sheet and row", columns: ["line", "stream", "date", "initiative", "port", "country", "partner", "reference", "unit_ref", "agent_change", "old_fee", "new_fee", "savings"], sort: { field: "date", dir: "desc" }, search: true, pageSize: 60 },
+    { type: "table", id: "register", title: "All savings lines", subtitle: "One line per truck, container or job; the Line column points back to the sheet and row", columns: ["line", "team", "stream", "date", "initiative", "port", "country", "partner", "reference", "unit_ref", "agent_change", "old_fee", "new_fee", "savings"], sort: { field: "date", dir: "desc" }, search: true, pageSize: 60 },
   ], [{ i: "register", x: 0, y: 0, w: 12, h: 18 }]);
 
   const quality = page("quality", "Data quality", [{ id: "quality", type: "quality", title: "Data quality" }], [{ i: "quality", x: 0, y: 0, w: 12, h: 16 }]);
@@ -697,6 +776,7 @@ export function savingsLayout(): Layout {
       { kind: "select", field: "country", label: "Country" },
       { kind: "search", field: "reference", label: "Search" },
     ],
-    pages: [overview, road, sea, other, tie, register, quality],
+    pages: [overview, { ...road, unit: AAFB_UNIT }, { ...sea, unit: AAFB_UNIT }, { ...other, unit: AAFB_UNIT }, bmb, tie, register, quality],
+    switcher: { field: "team", label: "Business unit", all: "Group", allColor: "#4f46e5", options: [{ value: AAFB_UNIT, color: "#12965e" }, { value: BMB_UNIT, color: "#e2701d" }] },
   } as Layout;
 }

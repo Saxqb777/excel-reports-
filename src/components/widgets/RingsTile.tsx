@@ -58,7 +58,7 @@ export function RingsTile({ w }: { w: RingsWidget }) {
                 return (
                   <li key={r.key}>
                     <button type="button" onClick={() => pick(r.key, r.other)} disabled={r.other} className="flex w-full min-w-0 items-center gap-2 rounded-[10px] px-1.5 py-1 text-left hover:bg-bg-hover disabled:hover:bg-transparent" style={{ opacity: dim ? 0.45 : 1 }}>
-                      <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: r.other ? "var(--neutral-mark)" : catVar(i) }} />
+                      <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: r.other ? "var(--neutral-mark)" : w.colors?.[r.key] ?? catVar(i) }} />
                       <span className="min-w-0 flex-1 truncate text-[13.5px] font-semibold text-ink-2">{r.key}</span>
                       <span className="num shrink-0 text-[13px] text-ink-3">{total ? Math.round(((r.value ?? 0) / total) * 100) : 0}%</span>
                     </button>
@@ -75,7 +75,7 @@ export function RingsTile({ w }: { w: RingsWidget }) {
                   const share = total ? (r.value ?? 0) / total : 0;
                   const on = sel?.values[0] === r.key;
                   const dim = Boolean(sel) && !on;
-                  const colour = r.other ? "var(--neutral-mark)" : catVar(i);
+                  const colour = r.other ? "var(--neutral-mark)" : w.colors?.[r.key] ?? catVar(i);
                   return (
                     <g key={r.key} className={r.other ? "" : "cursor-pointer"} onClick={() => pick(r.key, r.other)} style={{ opacity: dim ? 0.35 : 1 }}
                       onPointerEnter={(e) => tip.show(e, { title: r.key, rows: [{ label: "Value", value: formatNumber(r.value, fmt, w.metric.currency) }, { label: "Share", value: `${Math.round(share * 1000) / 10}%`, muted: true }] })} onPointerMove={tip.move} onPointerLeave={tip.hide}>

@@ -4,6 +4,7 @@ import type { CardsWidget } from "@/lib/dashboard/types";
 import { computeMetric } from "@/lib/engine/metrics";
 import { formatNumber } from "@/lib/engine/format";
 import { useDashboard } from "@/lib/ui/dashboard-state";
+import { catVar } from "@/lib/ui/colors";
 import { Ring } from "./Ring";
 
 /**
@@ -26,14 +27,15 @@ export function CardsTile({ w }: { w: CardsWidget }) {
   };
   return (
     <section className="h-full w-full" aria-label={w.title}>
-      <div className="grid h-full gap-4" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(220px, 1fr))` }}>
+      <div className="grid h-full gap-4" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(200px, 1fr))` }}>
         {w.items.map((it, i) => {
           const v = values[i];
+          if (w.hideEmpty && !v.value) return null;
           const on = sel?.values[0] === String(i);
           const dim = Boolean(sel) && !on;
           return (
             <button key={it.label} type="button" onClick={() => toggle(i)} disabled={!it.onClick} aria-pressed={it.onClick ? on : undefined}
-              className={`solid-card flex min-h-0 min-w-0 flex-col justify-between rounded-[22px] px-5 py-4 text-left ${on ? "solid-card-on" : ""} ${it.onClick ? "cursor-pointer" : "cursor-default"}`} style={{ opacity: dim ? 0.55 : 1 }}>
+              className={`solid-card flex min-h-0 min-w-0 flex-col justify-between rounded-[22px] px-5 py-4 text-left ${on ? "solid-card-on" : ""} ${it.onClick ? "cursor-pointer" : "cursor-default"}`} style={{ opacity: dim ? 0.55 : 1, ["--tone" as string]: it.color ?? catVar(i) }}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="truncate text-[15.5px] font-semibold leading-tight">{it.label}</div>

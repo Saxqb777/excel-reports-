@@ -213,6 +213,8 @@ export interface RingsWidget extends WidgetBase {
   headline?: { metric: MetricSpec; label: string };
   /** Only rows matching this are grouped (a page about one stream). */
   filter?: FilterExpr;
+  /** Fixed colours per value, so a value keeps its colour whatever its rank. */
+  colors?: Record<string, string>;
   /** Rows without a value make their own ring, named this ("Not recorded"); left out when unset. */
   nullLabel?: string;
 }
@@ -220,7 +222,9 @@ export interface RingsWidget extends WidgetBase {
 /** A row of solid cards, one per item: label, figure, a ring for a 0–1 ratio and a small caption. Click filters. */
 export interface CardsWidget extends WidgetBase {
   type: "cards";
-  items: { label: string; metric: MetricSpec; ring?: MetricSpec; ringLabel?: string; caption?: { metric: MetricSpec; label: string }; onClick?: FilterExpr }[];
+  /** Leave out cards whose figure is empty or zero in the current selection (another unit's streams). */
+  hideEmpty?: boolean;
+  items: { label: string; metric: MetricSpec; ring?: MetricSpec; ringLabel?: string; caption?: { metric: MetricSpec; label: string }; onClick?: FilterExpr; color?: string }[];
 }
 
 export type Widget = KpiWidget | BarWidget | LineWidget | FunnelWidget | DotsWidget | TableWidget | AuxTableWidget | HeatmapWidget | InsightsWidget | QualityWidget | TextWidget | StoryWidget | MonthsWidget | MapWidget | FlowWidget | SpotlightWidget | WaterfallWidget | TreemapWidget | TicketsWidget | HeroWidget | RingsWidget | CardsWidget;
@@ -230,6 +234,8 @@ export interface GridItem { i: string; x: number; y: number; w: number; h: numbe
 export interface Page {
   id: string;
   title: string;
+  /** A page about one business unit: shown when the switcher is on the group or on that unit. */
+  unit?: string;
   widgets: Widget[];
   grid: GridItem[];
   hidden?: string[];
@@ -249,6 +255,8 @@ export interface Layout {
   dateField?: string;
   /** false hides the All/30d/90d/12m chips (a Month select already covers it). */
   datePresets?: boolean;
+  /** Business-unit switch in the page header: "all" shows every unit together; each option filters to one unit and tints the page in its colour. */
+  switcher?: { field: string; label?: string; all: string; allColor: string; options: { value: string; color: string }[] };
 }
 
 export interface Theme {

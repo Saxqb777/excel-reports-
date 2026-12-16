@@ -9,6 +9,9 @@ export const seqVar = (step: number) => `var(--seq-${Math.max(1, Math.min(7, ste
 /** Status tone for a category value: won/good -> pos, lost/bad -> neg, pending/waiting -> warn, quoted/open -> accent. */
 export function statusTone(value: string): Tone {
   const v = value.toLowerCase();
+  if (/^invoiced$/.test(v)) return "pos";
+  if (/^agreed rate/.test(v)) return "warn";
+  if (/^no cost recorded/.test(v)) return "neutral";
   if (/^(po issued)$/.test(v)) return "pos";
   if (/^(po pending|waiting for po)$/.test(v)) return "warn";
   if (/^(pr to raise)$/.test(v)) return "neg";

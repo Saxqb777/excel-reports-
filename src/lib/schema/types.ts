@@ -47,7 +47,7 @@ export type DerivedSpec =
   /** `from` times the rate for the row's currency (the value of `currency`, e.g. "EUR"); null when the amount or the rate is missing. */
   | { kind: "convert"; from: string; currency: string; rates: Record<string, number> }
   /** "Latest month" for rows whose date falls in the latest period present in the data, "Earlier" for the rest (null without a date). */
-  | { kind: "latestPeriod"; from: string; unit: "week" | "month" };
+  | { kind: "latestPeriod"; from: string; unit: "week" | "month"; /** The latest period of each value of this field (each business unit's own latest month). */ per?: string; /** Periods after the current one (planned dates) are never "latest". */ notFuture?: boolean };
 
 export type FieldFormat = "integer" | "decimal" | "currency" | "percent" | "days" | "date" | "text";
 

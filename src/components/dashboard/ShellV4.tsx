@@ -6,6 +6,7 @@ import type { UploadSummary } from "@/lib/data/projects";
 import { DISPLAY_TIME_ZONE, formatDateTime } from "@/lib/engine/format";
 import { ThemeToggle } from "./ThemeToggle";
 import { PageIcon } from "./ShellV2";
+import { useDashboard } from "@/lib/ui/dashboard-state";
 
 /** Pages that hold the workings rather than the story: listed apart in the sidebar. */
 const DATA_PAGE = /reconcil|register|data quality|checks?$|tie/i;
@@ -21,7 +22,7 @@ function greeting(): string {
  * monochrome charts with the headline card inverted. Dark mode inverts the canvas and keeps the same contrast.
  */
 export function ShellV4({ theme, name, description, pages, activePage, onPage, upload, primary, actions, homeHref = "/projects", scope, filters, banner, children, footer }: {
-  theme: Theme; name: string; description?: string | null; pages: { id: string; title: string }[]; activePage: string; onPage: (id: string) => void; upload: UploadSummary | null;
+  theme: Theme; name: string; description?: string | null; pages: { id: string; title: string; unit?: string }[]; activePage: string; onPage: (id: string) => void; upload: UploadSummary | null;
   primary?: ReactNode; actions?: ReactNode; homeHref?: string | null; scope?: string; filters?: ReactNode; banner?: ReactNode; children: ReactNode; footer?: ReactNode;
 }) {
   const monogram = theme.monogram ?? name.split(/\s+/).map((s) => s[0]).join("").slice(0, 2).toUpperCase();
@@ -42,9 +43,32 @@ export function ShellV4({ theme, name, description, pages, activePage, onPage, u
     document.addEventListener("keydown", k);
     return () => { document.removeEventListener("mousedown", h); document.removeEventListener("keydown", k); };
   }, [more, menu]);
+  // Business-unit switch: the group, or one unit (its pages only, the page tinted in its colour).
+  const { layout, state, dispatch } = useDashboard();
+  const sw = layout.switcher;
+  const sel = sw ? state.controls[sw.field]?.[0] ?? null : null;
+  const visible = pages.filter((p) => !p.unit || !sel || p.unit === sel);
+  useEffect(() => { if (!visible.some((p) => p.id === activePage) && visible[0]) onPage(visible[0].id); }, [visible, activePage, onPage]);
+  const tint = sw ? (sel ? sw.options.find((o) => o.value === sel)?.color : sw.allColor) ?? sw.allColor : null;
+  const choose = (value: string | null) => { if (sw) dispatch({ type: "control", field: sw.field, values: value ? [value] : [] }); };
+  const switcher = sw ? (
+    <div className="v4-switch inline-flex shrink-0 items-center gap-1 rounded-full p-1" role="tablist" aria-label={sw.label ?? "Business unit"}>
+      {[{ value: null as string | null, label: sw.all, color: sw.allColor }, ...sw.options.map((o) => ({ value: o.value as string | null, label: o.value, color: o.color }))].map((o) => {
+        const on = o.value === sel;
+        return (
+          <button key={o.label} type="button" role="tab" aria-selected={on} onClick={() => choose(o.value)}
+            className={`v4-switch-opt flex h-8 items-center gap-2 whitespace-nowrap rounded-full px-3.5 text-[13.5px] font-semibold ${on ? "v4-switch-on" : ""}`} style={on ? { background: o.color, color: "#fff" } : undefined}>
+            <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: on ? "#fff" : o.color }} />{o.label}
+          </button>
+        );
+      })}
+    </div>
+  ) : null;
   const active = pages.find((p) => p.id === activePage);
-  const story = pages.filter((p) => !DATA_PAGE.test(p.title));
-  const data = pages.filter((p) => DATA_PAGE.test(p.title));
+  const story = visible.filter((p) => !DATA_PAGE.test(p.title) && !p.unit);
+  const unitGroups = sw ? sw.options.map((o) => ({ unit: o.value, color: o.color, pages: visible.filter((p) => p.unit === o.value && !DATA_PAGE.test(p.title)) })).filter((g) => g.pages.length) : [];
+  const loose = visible.filter((p) => p.unit && !DATA_PAGE.test(p.title) && !unitGroups.some((g) => g.unit === p.unit));
+  const data = visible.filter((p) => DATA_PAGE.test(p.title));
   const closeOnPick = (set: (b: boolean) => void) => (e: React.MouseEvent) => { if ((e.target as HTMLElement).closest("button,a")) setTimeout(() => set(false), 50); };
   const mark = <span className="v4-mark num flex h-10 w-10 shrink-0 items-center justify-center rounded-[13px] text-[14px] font-bold">{theme.logoUrl ? <img src={theme.logoUrl} alt="" className="h-6 w-6 object-contain" /> : monogram}</span>;
   const navButton = (p: { id: string; title: string }) => {
@@ -58,12 +82,18 @@ export function ShellV4({ theme, name, description, pages, activePage, onPage, u
     );
   };
   return (
-    <div className="v4-canvas min-h-screen lg:flex lg:gap-4 lg:p-4" data-ui="v4">
+    <div className="v4-canvas min-h-screen lg:flex lg:gap-4 lg:p-4" data-ui="v4" style={tint ? ({ "--accent": tint, "--accent-ink": "#ffffff", "--accent-wash": `color-mix(in oklab, ${tint} 12%, transparent)` } as React.CSSProperties) : undefined}>
       {/* Sidebar (laptop and up) */}
       <aside className="v4-side sticky top-4 z-[40] hidden h-[calc(100vh-2rem)] w-[236px] shrink-0 flex-col rounded-[28px] px-4 py-5 lg:flex" aria-label="Pages">
         {homeHref ? <Link href={homeHref} className="flex items-center gap-3 px-1" title="Reports and analytics">{mark}<span className="truncate-2 text-[15.5px] font-bold leading-tight text-ink">{name}</span></Link>
           : <div className="flex items-center gap-3 px-1">{mark}<span className="truncate-2 text-[15.5px] font-bold leading-tight text-ink">{name}</span></div>}
-        <nav className="mt-7 flex flex-col gap-1" aria-label="Report pages">{story.map(navButton)}</nav>
+        <nav className="mt-7 flex flex-col gap-1" aria-label="Report pages">{story.map(navButton)}{loose.map(navButton)}</nav>
+        {unitGroups.map((g) => (
+          <div key={g.unit}>
+            <div className="mt-6 flex items-center gap-2 px-3 pb-1.5 text-[11.5px] font-bold uppercase tracking-[0.08em] text-ink-4"><span className="h-2 w-2 rounded-full" style={{ background: g.color }} />{g.unit}</div>
+            <nav className="flex flex-col gap-1" aria-label={`${g.unit} pages`}>{g.pages.map(navButton)}</nav>
+          </div>
+        ))}
         {data.length > 0 && (
           <>
             <div className="mt-7 px-3 pb-1.5 text-[11.5px] font-bold uppercase tracking-[0.08em] text-ink-4">Data</div>
@@ -96,8 +126,9 @@ export function ShellV4({ theme, name, description, pages, activePage, onPage, u
               )}
             </div>
           </div>
+          {switcher && <div className="overflow-x-auto px-3 pb-2">{switcher}</div>}
           <nav className="flex items-stretch gap-1.5 overflow-x-auto px-3 pb-2.5" aria-label="Dashboard pages">
-            {pages.map((p) => <button key={p.id} type="button" onClick={() => onPage(p.id)} className={`v4-chip shrink-0 rounded-full px-3.5 py-1.5 text-[13.5px] font-semibold ${p.id === activePage ? "v4-chip-on" : ""}`} aria-current={p.id === activePage ? "page" : undefined}>{p.title}</button>)}
+            {visible.map((p) => <button key={p.id} type="button" onClick={() => onPage(p.id)} className={`v4-chip shrink-0 rounded-full px-3.5 py-1.5 text-[13.5px] font-semibold ${p.id === activePage ? "v4-chip-on" : ""}`} aria-current={p.id === activePage ? "page" : undefined}>{p.title}</button>)}
           </nav>
         </header>
 
@@ -107,6 +138,7 @@ export function ShellV4({ theme, name, description, pages, activePage, onPage, u
             <div className="text-[14px] font-semibold text-ink-3" suppressHydrationWarning>{hello ?? " "}</div>
             <h1 className="truncate text-[30px] font-bold leading-tight tracking-[-0.02em] text-ink">{active?.title ?? name}</h1>
           </div>
+          {switcher && <div className="hidden min-w-0 flex-1 justify-center xl:flex">{switcher}</div>}
           <div className="flex shrink-0 items-center gap-2.5">
             {primary}
             {actions && (
@@ -123,6 +155,7 @@ export function ShellV4({ theme, name, description, pages, activePage, onPage, u
             )}
           </div>
         </header>
+        {switcher && <div className="hidden px-2 pb-2 lg:block xl:hidden">{switcher}</div>}
         {filters && <div className="v4-filters px-3 pb-1 lg:px-2">{filters}</div>}
         {banner && <div className="v4-banner px-3 pt-1 lg:px-2">{banner}</div>}
         <main className="flex-1">{children}</main>

@@ -11,7 +11,10 @@ import { Empty } from "./BarTile";
 
 /** A table over a secondary sheet of the workbook (a vessel timetable), with an optional count of matching main-table rows. */
 export function AuxTableTile({ w }: { w: AuxTableWidget }) {
-  const { snapshot, maskFor } = useDashboard();
+  const { snapshot, maskFor, layout, state } = useDashboard();
+  // With a business-unit switch on one unit, only that unit's lines (untagged lines belong to the first unit).
+  const sw = layout.switcher;
+  const unit = sw ? state.controls[sw.field]?.[0] ?? null : null;
   const sheet = snapshot.aux?.[w.sheet];
   const mask = maskFor(w.id);
   const [sort, setSort] = useState(w.sort ?? null);
@@ -38,7 +41,7 @@ export function AuxTableTile({ w }: { w: AuxTableWidget }) {
   }, [w.countColumn, sheet, snapshot, mask]);
   const rows = useMemo(() => {
     if (!sheet) return [] as number[];
-    const out = sheet.rows.map((_, i) => i);
+    const out = sheet.rows.map((_, i) => i).filter((i) => !unit || (typeof sheet.rows[i].unit === "string" && sheet.rows[i].unit ? sheet.rows[i].unit : sw?.options[0]?.value) === unit);
     if (sort) {
       const dir = sort.dir === "asc" ? 1 : -1;
       const val = (i: number): ColumnValue => (sort.field === "__count" ? counts?.get(String(sheet.rows[i][w.countColumn?.keyColumn ?? ""] ?? ""))?.size ?? null : sheet.rows[i][sort.field] ?? null);
@@ -52,7 +55,7 @@ export function AuxTableTile({ w }: { w: AuxTableWidget }) {
       });
     }
     return out;
-  }, [sheet, sort, counts, w.countColumn]);
+  }, [sheet, sort, counts, w.countColumn, unit, sw]);
   const pageRows = rows.slice(page * pageSize, (page + 1) * pageSize);
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const toggleSort = (id: string, numeric: boolean) => { setPage(0); setSort((s) => (s && s.field === id ? { field: id, dir: s.dir === "asc" ? "desc" : "asc" } : { field: id, dir: numeric ? "desc" : "asc" })); };

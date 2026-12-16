@@ -192,7 +192,7 @@ export function DashboardClient(props: DashboardProps) {
         <UploadFlow projectId={props.projectId} locked={props.updateLocked} nextMonth={nextMonth} monthAction={monthAction} onDone={() => void refresh()}>
           {({ openPicker, busy }) => v2 ? (
             <div className={`transition-opacity duration-300 ${reloading || busy ? "opacity-80" : ""}`}>
-              <Shell theme={theme} name={props.name} description={props.description} pages={layout.pages.map((p) => ({ id: p.id, title: p.title }))} activePage={page.id} onPage={setPageId} upload={upload} homeHref={props.homeHref} scope={props.projectId}
+              <Shell theme={theme} name={props.name} description={props.description} pages={layout.pages.map((p) => ({ id: p.id, title: p.title, unit: p.unit }))} activePage={page.id} onPage={setPageId} upload={upload} homeHref={props.homeHref} scope={props.projectId}
                 filters={<FilterRow inline collapsible={props.ui === "v4"} />} banner={<>{bannerNode}{hiddenStrip}</>} footer={footerNode}
                 primary={readOnly ? null : editing ? editingActions : primaryButton(openPicker, busy)} actions={readOnly ? readOnlyActions : editing ? null : secondaryActions}>
                 <div key={page.id} style={{ animation: "fade-in 180ms ease both" }}>
