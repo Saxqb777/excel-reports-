@@ -69,7 +69,8 @@ export function ShellV4({ theme, name, description, pages, activePage, onPage, u
   const unitGroups = sw ? sw.options.map((o) => ({ unit: o.value, color: o.color, pages: visible.filter((p) => p.unit === o.value && !DATA_PAGE.test(p.title)) })).filter((g) => g.pages.length) : [];
   const loose = visible.filter((p) => p.unit && !DATA_PAGE.test(p.title) && !unitGroups.some((g) => g.unit === p.unit));
   const data = visible.filter((p) => DATA_PAGE.test(p.title));
-  const closeOnPick = (set: (b: boolean) => void) => (e: React.MouseEvent) => { if ((e.target as HTMLElement).closest("button,a")) setTimeout(() => set(false), 50); };
+  // A pick closes the menu, except inside an item that opens its own choices (Export: PNG or PDF), which stays open until done.
+  const closeOnPick = (set: (b: boolean) => void) => (e: React.MouseEvent) => { const t = e.target as HTMLElement; if (t.closest("[data-keep-open]")) return; if (t.closest("button,a")) setTimeout(() => set(false), 50); };
   const mark = <span className="v4-mark num flex h-10 w-10 shrink-0 items-center justify-center rounded-[13px] text-[14px] font-bold">{theme.logoUrl ? <img src={theme.logoUrl} alt="" className="h-6 w-6 object-contain" /> : monogram}</span>;
   const navButton = (p: { id: string; title: string }) => {
     const on = p.id === activePage;

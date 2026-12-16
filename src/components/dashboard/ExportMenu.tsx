@@ -37,7 +37,7 @@ export function ExportMenu({ projectId, pageId, name }: { projectId: string; pag
     finally { setBusy(null); }
   };
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative" data-keep-open>
       <button type="button" className="btn h-7 px-2 py-0 text-[14px]" onClick={() => setOpen((o) => !o)} disabled={Boolean(busy)}>{busy ? "Exporting…" : "Export"}</button>
       {open && (
         <div className="absolute right-0 top-8 z-[50] w-56 border border-line bg-bg-elev py-1 shadow-[var(--shadow-pop)]">
