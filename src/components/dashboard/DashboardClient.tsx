@@ -25,6 +25,8 @@ import { ExportMenu } from "./ExportMenu";
 import { applyTheme } from "./ThemeToggle";
 import { useBrand } from "@/lib/ui/theme";
 import { latestMonth, monthWord, uploadMonth, type Cadence } from "@/lib/dashboard/cadence";
+import type { UploadTemplate } from "@/lib/dashboard/uploadTemplates";
+import { UpdateMenu } from "./UpdateMenu";
 
 export interface DashboardProps {
   projectId: string;
@@ -48,6 +50,8 @@ export interface DashboardProps {
   cadence?: Cadence | null;
   /** Which shell renders the dashboard: the terminal look (v1), the card look with a sidebar (v2) or the glass look with an icon rail (v3). */
   ui?: "v1" | "v2" | "v3" | "v4";
+  /** Templates offered under Update data (download, fill in, upload). */
+  uploadTemplates?: UploadTemplate[];
   boardroom?: boolean;
   print?: { page?: string; theme?: "dark" | "light" };
 }
@@ -140,7 +144,9 @@ export function DashboardClient(props: DashboardProps) {
     );
   }
 
-  const primaryButton = (openPicker: () => void, busy: boolean) => (
+  const primaryButton = (openPicker: () => void, busy: boolean) => props.uploadTemplates?.length ? (
+    <UpdateMenu projectId={props.projectId} templates={props.uploadTemplates} openPicker={openPicker} busy={busy} locked={Boolean(props.updateLocked)} label={nextMonth ? `${monthAction} ${nextMonth}` : "Update data"} />
+  ) : (
     <button type="button" className="btn btn-accent h-7 whitespace-nowrap px-2 py-0 text-[14px]" onClick={openPicker} disabled={busy} title={props.updateLocked ? "Password protected" : nextMonth ? (monthAction === "Update" ? `Upload the sheet with ${nextMonth}'s rows; ${nextMonth} is replaced, earlier months stay` : `Upload the sheet with ${nextMonth}'s rows; they are added to what is already here`) : undefined}>
       {props.updateLocked && <svg aria-hidden width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" className="mr-1 inline-block align-[-1px]"><rect x="3" y="7" width="10" height="7" rx="1" /><path d="M5 7V5a3 3 0 0 1 6 0v2" /></svg>}
       {busy ? "Loading…" : nextMonth ? `${monthAction} ${nextMonth}` : "Update data"}

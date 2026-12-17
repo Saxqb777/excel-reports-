@@ -55,7 +55,7 @@ function colsOf(sheet: ParsedSheet): BmbCols {
     customer: pick((k) => k === "customer"), invoice: pick((k) => k === "bmb invoice no"), invAmount: pick((k) => k === "invoice amount"),
     goods: pick((k) => k === "des"), pol: pick((k) => k === "pol"), pod: pick((k) => k === "pod"), line: pick((k) => k === "shipping line"),
     bl: pick((k) => k === "bl number"), booking: pick((k) => k === "shipping line booking number"), container: pick((k) => k === "containers number"),
-    ets: pick((k) => k === "final ets"), ets0: pick((k) => k === "initial ets"), invDate: pick((k) => k === "invoice date"),
+    eta: pick((k) => k === "current eta"), eta0: pick((k) => k === "initial eta"), ets: pick((k) => k === "final ets"), ets0: pick((k) => k === "initial ets"), invDate: pick((k) => k === "invoice date"),
     noatum: pick((k) => /^notaum invoice amount|^noatum invoice amount/.test(k)), noatumNo: pick((k) => /^notum invoice no|^noatum invoice no/.test(k)),
     barsan: pick((k) => k === "invoice amount 2"), barsanNo: pick((k) => k === "barsan invoice number"),
     docs: pick((k) => k === "documents charges"), insurance: pick((k) => k === "insurance"),
@@ -71,6 +71,7 @@ const COUNTRY: [RegExp, string][] = [[/new york|usa|united states|america/i, "Un
 const PORT: [RegExp, string][] = [[/fujairah/i, "Fujairah"], [/mersin/i, "Mersin"], [/jebel ali/i, "Jebel Ali"], [/khalifa/i, "Khalifa Port"]];
 const CARRIER: [RegExp, string][] = [[/^cma/i, "CMA CGM"], [/hapag/i, "Hapag-Lloyd"], [/turkan|turkon/i, "Turkon"], [/msc/i, "MSC"], [/maersk/i, "Maersk"]];
 const pickName = (rules: [RegExp, string][], v: string | null) => (v ? rules.find(([re]) => re.test(v))?.[1] ?? v : null);
+const titleWords = (s: string) => s.trim().toLowerCase().replace(/\b[a-z]/g, (m) => m.toUpperCase());
 const customerName = (v: string | null) => (!v ? null : /america/i.test(v) ? "BMB America" : /canada/i.test(v) ? "BMB Canada" : v.replace(/\s*-\s*/g, " "));
 
 export type CostStatus = "Invoiced" | "Agreed rate, not invoiced yet" | "No cost recorded yet";
@@ -80,7 +81,7 @@ export interface BmbRow {
   date: number | null; dateSource: string; budgetUsd: number | null; spentUsd: number | null; savingUsd: number | null; status: CostStatus;
   notes: Omit<Fix, "row">[];
 }
-export interface BmbResult { rows: BmbRow[]; sheetName: string; sheetSaving: number; counted: number; bls: number; containers: number; notes: string[]; byStatus: Record<CostStatus, { containers: number; saving: number }> }
+export interface BmbResult { /** The BLs as typed (for the upload template). */ blList?: import("./bmbTemplate").BmbBl[]; rows: BmbRow[]; sheetName: string; sheetSaving: number; counted: number; bls: number; containers: number; notes: string[]; byStatus: Record<CostStatus, { containers: number; saving: number }> }
 
 /** Reads the export sheet into one row per container (see the module note). */
 export function readBmb(sheet: ParsedSheet): BmbResult {
@@ -98,6 +99,7 @@ export function readBmb(sheet: ParsedSheet): BmbResult {
     if (last && bl && lastBl && bl.toUpperCase().replace(/\s/g, "") === lastBl.toUpperCase().replace(/\s/g, "")) last.push(r); else groups.push([r]);
   }
   const out: BmbRow[] = [];
+  const blList: NonNullable<BmbResult["blList"]> = [];
   const sheetNotes: string[] = [];
   let sheetSaving = 0, counted = 0;
   const byStatus: BmbResult["byStatus"] = { "Invoiced": { containers: 0, saving: 0 }, "Agreed rate, not invoiced yet": { containers: 0, saving: 0 }, "No cost recorded yet": { containers: 0, saving: 0 } };
@@ -165,6 +167,22 @@ export function readBmb(sheet: ParsedSheet): BmbResult {
       if (usual && Math.abs(budget / n - usual) > 1) notes.push({ field: "Budget", from: `${usd(budget / n)} USD per container`, to: "kept as typed", reason: `The other ${dest === "United States" ? "New York" : dest} containers have a budget of ${usual.toLocaleString("en-US", { maximumFractionDigits: 2 })} USD; this one may carry another lane's rate` });
     }
     if (saving !== null) counted += saving;
+    {
+      // The BL as the template holds it: typed amounts only, insurance from the cargo value when it follows the rule.
+      const cargo = invAmount;
+      const insured = insurance > 0;
+      const ruleIns = insured && cargo ? cargo * 0.004 * SHEET_RATE * n : null;
+      const invoiceNos = [...cmaNo, c.noatumNo, c.barsanNo].map((h) => text(v(lead, h))).filter((x): x is string => Boolean(x));
+      const firstBl = g.map((r) => text(v(r, c.bl))).find(Boolean) ?? null;
+      blList.push({
+        sheetRow: lead.row, date: toMs(v(lead, c.ets)) ?? toMs(v(lead, c.ets0)), eta: toMs(v(lead, c.eta)) ?? toMs(v(lead, c.eta0)), customer: customerName(text(v(lead, c.customer))),
+        destination: text(v(lead, c.pod)) ? titleWords(text(v(lead, c.pod))!) : null, pol: pickName(PORT, text(v(lead, c.pol))), carrier, forwarder, bl: firstBl, booking: text(v(lead, c.booking)),
+        containers: n, containerNos: g.map((r) => text(v(r, c.container))).filter((x): x is string => Boolean(x)), product: text(v(lead, c.goods)), bmbInvoice: text(v(lead, c.invoice)),
+        cargoValue: cargo, invoiceNos: invoiceNos.length ? [...new Set(invoiceNos)].join(", ") : null, budgetPerContainer: budget ? Math.round((budget / n) * 100) / 100 : null,
+        carrierAed: cma.reduce((a, h) => a + (num(v(lead, h)) ?? 0), 0), noatumAed: num(v(lead, c.noatum)) ?? 0, docsAed: num(v(lead, c.docs)) ?? 0, insured,
+        insuranceAed: insured && (ruleIns === null || Math.abs(ruleIns - insurance) > 0.5) ? insurance : null, forwarderUsd: barsan, note: null,
+      });
+    }
     byStatus[status].containers += n;
     if (saving !== null) byStatus[status].saving += saving;
     g.forEach((r, i) => {
@@ -180,7 +198,7 @@ export function readBmb(sheet: ParsedSheet): BmbResult {
     });
   }
   if (docsAsUsd) sheetNotes.push(`On ${docsAsUsd} containers the 326 AED documents charge is added to the dollar cost as dollars; recomputed in USD it is ${usd(326 / SHEET_RATE)}, which adds ${usd(docsAsUsdSum)} USD to the saving.`);
-  return { rows: out, sheetName: cleanText(sheet.name), sheetSaving, counted, bls: groups.length, containers: out.length, notes: sheetNotes, byStatus };
+  return { blList, rows: out, sheetName: cleanText(sheet.name), sheetSaving, counted, bls: groups.length, containers: out.length, notes: sheetNotes, byStatus };
 }
 
 /** Other BMB sheets with money that are not savings, for the reconciliation. */
