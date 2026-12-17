@@ -5,6 +5,7 @@ import { buildValueMap } from "@/lib/schema/infer";
 import type { MetricSpec } from "@/lib/engine/metrics";
 import type { Layout, Widget } from "@/lib/dashboard/types";
 import { BMB_STREAM, BMB_UNIT, SHEET_RATE, bmbOtherSheets, isBmbExportSheet, readBmb, type BmbResult } from "./bmb";
+import { ALFOAH_STREAM, ALFOAH_UNIT, alFoahRecon, isAlFoahFreightSheet, readAlFoah, type AlFoahResult } from "./alfoah";
 import { IMPORT_STREAM, blsToResult, inputAux, isBmbTemplateExport, isBmbTemplateImport, isBmbTemplateSheet, readTemplateBls, readTemplateImports, type BmbImport } from "./bmbTemplate";
 
 /**
@@ -34,14 +35,18 @@ const H = {
   oldFee: "Old fee (AED)", newFee: "New fee (AED)", savings: "Savings (AED)", feeChange: "Fee change", units: "Trucks or containers",
   exclude: "Excluded because", notes: "Corrections",
   team: "Unit", status: "Cost status", budgetUsd: "Budget (USD)", spentUsd: "Spent (USD)", savingsUsd: "Savings (USD)", blContainers: "Containers on the BL",
+  // Container details (Al Foah export freight rows carry them; other units leave them empty).
+  booking: "Booking", incoterms: "Incoterms", vessel: "Vessel", pod: "Port of discharge", ctype: "Container type", loading: "Loading date",
+  ets: "Sailing date (ETS)", eta: "ETA", etaRevised: "Revised ETA", delay: "Delay (days)", shipStatus: "Shipment status",
+  costCarrier: "Carrier cost (AED)", costTransport: "Transport cost (AED)", costClearance: "Clearance cost (AED)", costDocs: "Documentation (AED)", costExtra: "Additional charges (AED)",
 } as const;
 /** The business unit of the AAFB logistics team's savings report. */
 export const AAFB_UNIT = "Al Ain Food";
-export const UNIT_ORDER = [AAFB_UNIT, BMB_UNIT];
+export const UNIT_ORDER = [AAFB_UNIT, BMB_UNIT, ALFOAH_UNIT];
 const HEADERS: string[] = Object.values(H);
 
-export const STREAMS = { road: "Road border clearance", sea: "Sea port clearance", spare: "Spare parts clearance", inhouse: "In-house customs work", bmb: BMB_STREAM, bmbImport: IMPORT_STREAM } as const;
-const STREAM_ORDER: string[] = [STREAMS.road, STREAMS.sea, STREAMS.spare, STREAMS.inhouse, STREAMS.bmb, STREAMS.bmbImport];
+export const STREAMS = { road: "Road border clearance", sea: "Sea port clearance", spare: "Spare parts clearance", inhouse: "In-house customs work", bmb: BMB_STREAM, bmbImport: IMPORT_STREAM, alfoah: ALFOAH_STREAM } as const;
+const STREAM_ORDER: string[] = [STREAMS.road, STREAMS.sea, STREAMS.spare, STREAMS.inhouse, STREAMS.bmb, STREAMS.bmbImport, STREAMS.alfoah];
 
 type Kind = "sea" | "road" | "spare" | "log" | "other";
 interface FeeCol { header: string; component: string }
@@ -61,7 +66,7 @@ const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 function mapSheet(sheet: ParsedSheet): SheetMap | null {
-  if (isBmbExportSheet(sheet) || isBmbTemplateSheet(sheet)) return null;
+  if (isBmbExportSheet(sheet) || isBmbTemplateSheet(sheet) || isAlFoahFreightSheet(sheet)) return null;
   const hs = sheet.headers;
   const keys = hs.map(hk);
   const pick = (...tests: ((k: string) => boolean)[]) => { for (const t of tests) { const i = keys.findIndex(t); if (i >= 0) return hs[i]; } return undefined; };
@@ -146,6 +151,7 @@ function toMs(v: RawCell): number | null {
   return parseLooseDate(s);
 }
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+const isoDt = (t: number | null) => (t === null ? null : new Date(t).toISOString());
 /** Spacing around "&" and inside brackets, as typed in free-text labels ("DM& ADAFSA ( Service Fee)"). */
 const tidy = (s: string | null) => (s ? s.replace(/\s*&\s*/g, " & ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").replace(/\s+/g, " ").trim() : s);
 const titleCase = (s: string) => s.toLowerCase().replace(/(^|[\s(/&-])([a-z])/g, (_, p, c) => p + c.toUpperCase());
@@ -228,7 +234,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 // ---------- merge ----------
 
 interface SheetResult { map: SheetMap; rows: number; sheetSavings: number; counted: number; countedSavings: number; dupRows: number; dupSavings: number; dupOn: Map<string, number>; mismatchRows: number; mismatchSum: number; dateFixes: number; lateRows: number; lateMax: number | null; zeroRows: number }
-interface MergeInfo { results: SheetResult[]; fees: Map<string, Map<string, { old: number; new: number; lines: number }>>; summary: { title: string; total: number }[]; bmb: BmbResult | null; others: Record<string, ColumnValue>[]; imports: BmbImport[]; template: boolean }
+interface MergeInfo { results: SheetResult[]; fees: Map<string, Map<string, { old: number; new: number; lines: number }>>; summary: { title: string; total: number }[]; bmb: BmbResult | null; others: Record<string, ColumnValue>[]; imports: BmbImport[]; template: boolean; alfoah: AlFoahResult | null }
 const merged = new WeakMap<ParsedSheet, MergeInfo>();
 
 export function savingsSheets(wb: ParsedWorkbook): SheetMap[] {
@@ -243,7 +249,10 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
   // The BMB upload template (one row per BL on "Export", import savings on "Import").
   const tplExport = wb.sheets.find((s) => s.name !== SAVINGS_SHEET && isBmbTemplateExport(s));
   const tplImport = wb.sheets.find((s) => s.name !== SAVINGS_SHEET && isBmbTemplateImport(s));
-  if (maps.length === 0 && !bmbSheet && !tplExport && !tplImport) return wb;
+  const alfoahSheet = wb.sheets.find((s) => s.name !== SAVINGS_SHEET && isAlFoahFreightSheet(s));
+  // An Al Foah workbook carries no savings sheets of its own; its pivots must not be read as Al Ain Food savings.
+  if (alfoahSheet) maps.length = 0;
+  if (maps.length === 0 && !bmbSheet && !tplExport && !tplImport && !alfoahSheet) return wb;
   // The most common year across the dates, for month labels on rows without a date.
   const years = new Map<number, number>();
   for (const m of maps) for (const r of m.sheet.rows) { const t = m.cols.date ? toMs(r.cells[m.cols.date] ?? null) : null; if (t) { const y = new Date(t).getUTCFullYear(); years.set(y, (years.get(y) ?? 0) + 1); } }
@@ -402,8 +411,30 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
     };
     rows.push({ row: ++n, cells });
   });
+  // Al Foah export freight: one line per container, the margin between the price given to sales and the cost, as typed.
+  const alfoah = alfoahSheet ? readAlFoah(alfoahSheet, wb) : null;
+  if (alfoah) for (const a of alfoah.rows) {
+    const month = a.date === null ? null : Date.UTC(new Date(a.date).getUTCFullYear(), new Date(a.date).getUTCMonth(), 1);
+    const cells: Record<string, RawCell> = {
+      [H.line]: a.line, [H.stream]: ALFOAH_STREAM, [H.source]: alfoah.sheetName, [H.sheetRow]: String(a.sheetRow),
+      [H.date]: a.date === null ? null : new Date(a.date).toISOString(), [H.month]: month === null ? null : new Date(month).toISOString(),
+      [H.bu]: ALFOAH_UNIT, [H.direction]: "Export", [H.port]: a.pol, [H.route]: a.pol && (a.pod || a.country) ? `${a.pol} → ${a.pod ?? a.country}` : null, [H.country]: a.country,
+      [H.partner]: a.customer, [H.commodity]: a.product ? titleCase(a.product) : null, [H.reference]: a.bl ?? (a.booking ? `Booking ${a.booking}` : null),
+      [H.unit]: a.container ?? `Row ${a.sheetRow} · no container yet`, [H.team]: ALFOAH_UNIT, [H.boe]: null,
+      [H.prev]: "Price given to sales", [H.cur]: a.carrier, [H.change]: a.carrier ? `Price given to sales → ${a.carrier}` : "Price given to sales → cost",
+      [H.initiative]: a.margin === null ? "No margin typed yet" : a.margin < 0 ? "Freight above the price given to sales" : a.margin === 0 ? "Freight at the price given to sales" : "Freight below the price given to sales",
+      [H.description]: [a.incoterms, a.status].filter(Boolean).join(" · ") || null,
+      [H.oldFee]: a.given, [H.newFee]: a.cost, [H.savings]: a.margin, [H.feeChange]: a.given !== null && a.cost !== null ? `${fmt(a.given)} → ${fmt(a.cost)}` : null,
+      [H.units]: 1, [H.exclude]: null, [H.notes]: a.note ? JSON.stringify([{ field: "Margin", from: "as typed", to: "kept", reason: a.note }]) : null,
+      [H.status]: null, [H.budgetUsd]: null, [H.spentUsd]: null, [H.savingsUsd]: null, [H.blContainers]: null,
+      [H.booking]: a.booking, [H.incoterms]: a.incoterms, [H.vessel]: a.vessel, [H.pod]: a.pod, [H.ctype]: a.containerType,
+      [H.loading]: isoDt(a.loading), [H.ets]: isoDt(a.ets), [H.eta]: isoDt(a.eta), [H.etaRevised]: isoDt(a.etaRevised), [H.delay]: a.delay, [H.shipStatus]: a.status,
+      [H.costCarrier]: a.costs.carrier, [H.costTransport]: a.costs.transport, [H.costClearance]: a.costs.clearance, [H.costDocs]: a.costs.docs, [H.costExtra]: a.costs.extra,
+    };
+    rows.push({ row: ++n, cells });
+  }
   const sheet: ParsedSheet = { name: SAVINGS_SHEET, headerRow: 1, headers: HEADERS, rows, stats: statsFor(HEADERS, rows), validations: {}, totalRowsInSheet: rows.length + 1 };
-  merged.set(sheet, { results, fees, summary: summaryTotals(wb), bmb, others: bmb && !tplExport ? bmbOtherSheets(wb) : [], imports, template: Boolean(tplExport || tplImport) });
+  merged.set(sheet, { results, fees, summary: summaryTotals(wb), bmb, others: bmb && !tplExport ? bmbOtherSheets(wb) : [], imports, template: Boolean(tplExport || tplImport), alfoah });
   return { ...wb, sheets: [sheet, ...wb.sheets], primary: 0 };
 }
 
@@ -553,6 +584,7 @@ export function savingsAux(wb: ParsedWorkbook): Record<string, AuxSheet> {
     }
     recon.push(...info.others);
   }
+  if (info.alfoah) recon.push(alFoahRecon(info.alfoah));
   const feeRows = (streams?: string[]) => {
     const out: Record<string, ColumnValue>[] = [];
     for (const s of STREAM_ORDER.concat([...info.fees.keys()].filter((k) => !STREAM_ORDER.includes(k)))) {
@@ -628,6 +660,22 @@ const SPEC: Record<string, Spec> = {
   [H.spentUsd]: { id: "spent_usd", label: "Spent (USD)", type: "number", role: "measure", format: "currency", currency: "USD", noAnomalies: true, aggregate: "sum" },
   [H.savingsUsd]: { id: "savings_usd", label: "Savings (USD)", type: "number", role: "measure", format: "currency", currency: "USD", noAnomalies: true, aggregate: "sum" },
   [H.blContainers]: { id: "bl_containers", label: "Containers on the BL", type: "number", role: "measure", format: "integer", aggregate: "max", hidden: true, noAnomalies: true },
+  [H.booking]: { id: "booking", type: "string", role: "text" },
+  [H.incoterms]: { id: "incoterms", type: "string", role: "dimension" },
+  [H.vessel]: { id: "vessel", type: "string", role: "text" },
+  [H.pod]: { id: "pod", type: "string", role: "dimension" },
+  [H.ctype]: { id: "container_type", type: "string", role: "dimension" },
+  [H.loading]: { id: "loading_date", type: "date", role: "date", format: "date" },
+  [H.ets]: { id: "ets", type: "date", role: "date", format: "date" },
+  [H.eta]: { id: "eta", type: "date", role: "date", format: "date" },
+  [H.etaRevised]: { id: "eta_revised", type: "date", role: "date", format: "date" },
+  [H.delay]: { id: "delay_days", type: "number", role: "measure", format: "integer", aggregate: "max", noAnomalies: true },
+  [H.shipStatus]: { id: "ship_status", type: "string", role: "dimension", order: ["Planned", "At origin port", "In transit", "Delivered", "Returned"] },
+  [H.costCarrier]: { id: "cost_carrier", label: "Carrier cost (AED)", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true },
+  [H.costTransport]: { id: "cost_transport", label: "Transport cost (AED)", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true },
+  [H.costClearance]: { id: "cost_clearance", label: "Clearance cost (AED)", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true },
+  [H.costDocs]: { id: "cost_docs", label: "Documentation (AED)", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true },
+  [H.costExtra]: { id: "cost_extra", label: "Additional charges (AED)", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true },
 };
 
 export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaMap {
@@ -673,15 +721,20 @@ export function savingsLayout(): Layout {
   const AAFB: FilterExpr = { field: "team", op: "eq", value: AAFB_UNIT };
   const BMB: FilterExpr = { field: "team", op: "eq", value: BMB_UNIT };
   const BMBI: FilterExpr = { field: "stream", op: "eq", value: STREAMS.bmbImport };
+  const ALF: FilterExpr = { field: "stream", op: "eq", value: STREAMS.alfoah };
+  const ALFU: FilterExpr = { field: "team", op: "eq", value: ALFOAH_UNIT };
+  const ALF_LOSS: FilterExpr = { and: [ALF, { field: "savings", op: "lt", value: 0 }] };
+  const money = (field: string, filter?: FilterExpr): MetricSpec => ({ agg: "sum", field, format: "currency", currency: CURRENCY, ...(filter ? { filter } : {}) });
+  const share = (field: string): MetricSpec => ({ agg: "ratio", field, over: "new_fee", format: "percent", filter: ALF });
   const BMB_INV: FilterExpr = { and: [BMBX, { field: "cost_status", op: "eq", value: "Invoiced" }] };
   const BMB_AGREED: FilterExpr = { and: [BMBX, { field: "cost_status", op: "eq", value: "Agreed rate, not invoiced yet" }] };
   const BMB_COSTED: FilterExpr = { and: [BMBX, { field: "cost_status", op: "neq", value: "No cost recorded yet" }] };
   const usdSum = (field: string, filter?: FilterExpr): MetricSpec => ({ agg: "sum", field, format: "currency", currency: "USD", ...(filter ? { filter } : {}) });
   const overview = page("overview", "Overview", [
     { id: "hero", type: "hero", title: "Total savings", metric: { ...sav(), decimals: 2 }, caption: "AED saved on logistics costs", aside: { metric: units(), label: "trucks and containers" }, progress: { metric: cut(), label: "of the old cost cut" }, trend: { dateField: "month", unit: "month" },
-      tiles: [{ label: AAFB_UNIT, metric: sav(AAFB), onClick: AAFB }, { label: BMB_UNIT, metric: sav(BMB), onClick: BMB }, { label: "Latest month", metric: sav(LATEST), onClick: LATEST }] },
+      tiles: [{ label: AAFB_UNIT, metric: sav(AAFB), onClick: AAFB }, { label: BMB_UNIT, metric: sav(BMB), onClick: BMB }, { label: ALFOAH_UNIT, metric: sav(ALFU), onClick: ALFU }] },
     { id: "monthly", type: "bar", title: "Savings by month", subtitle: "AED by unit", dimension: "month_label", metric: sav(), stackBy: "team", sort: "date", colorBy: "categorical", orientation: "vertical" },
-    { id: "rings", type: "rings", title: "Where it comes from", subtitle: "Share of savings", dimension: "stream", metric: sav(), topN: 5, colors: { [STREAMS.road]: "var(--c1)", [STREAMS.sea]: "var(--c3)", [STREAMS.spare]: "var(--c5)", [STREAMS.inhouse]: "var(--c6)", [STREAMS.bmb]: "var(--c2)", [STREAMS.bmbImport]: "var(--c4)" }, headline: { metric: cut(), label: "of the old cost cut" } },
+    { id: "rings", type: "rings", title: "Where it comes from", subtitle: "Share of savings", dimension: "stream", metric: sav(), topN: 5, colors: { [STREAMS.road]: "var(--c1)", [STREAMS.sea]: "var(--c3)", [STREAMS.spare]: "var(--c5)", [STREAMS.inhouse]: "var(--c6)", [STREAMS.bmb]: "var(--c2)", [STREAMS.bmbImport]: "var(--c4)", [STREAMS.alfoah]: "#7c5cff" }, headline: { metric: cut(), label: "of the old cost cut" } },
     { id: "insights", type: "insights", title: "What changed since the last update" },
     { id: "kpi_latest", type: "kpi", title: "Saved in the latest month", metric: sav(LATEST), good: "up", onClick: LATEST, secondary: { metric: cnt(LATEST), label: "lines, each unit's latest month" } },
     { id: "kpi_before", type: "kpi", title: "Cost before the change", metric: fee("old_fee"), good: "none", secondary: { metric: fee("new_fee"), label: "paid now for the same work" } },
@@ -694,6 +747,7 @@ export function savingsLayout(): Layout {
       { label: "In-house customs work", metric: sav(INHOUSE), ring: cut(INHOUSE), ringLabel: "cost cut", caption: { metric: cnt(INHOUSE), label: "jobs" }, onClick: INHOUSE, color: "var(--c6)" },
       { label: "BMB export freight", metric: sav(BMBX), ring: cut(BMBX), ringLabel: "under budget", caption: { metric: cnt(BMBX), label: "containers" }, onClick: BMBX, color: "var(--c2)" },
       { label: "BMB import savings", metric: sav(BMBI), ring: cut(BMBI), ringLabel: "cost cut", caption: { metric: cnt(BMBI), label: "shipments" }, onClick: BMBI, color: "var(--c4)" },
+      { label: "Al Foah export freight", metric: sav(ALF), ring: cut(ALF), ringLabel: "of the sales price kept", caption: { metric: cnt(ALF), label: "containers" }, onClick: ALF, color: "#7c5cff" },
     ] },
     { id: "before_after", type: "line", title: "Cost of the same work, before and after", subtitle: "AED per month: old cost (or budget) against what is paid now", dateField: "month", unit: "month", series: [{ label: "Before", metric: fee("old_fee"), kind: "bar" }, { label: "Now", metric: fee("new_fee"), kind: "bar" }] },
     { id: "changes", type: "bar", title: "Changes behind the savings", subtitle: "AED by previous → current agent or carrier", dimension: "agent_change", metric: sav(), colorBy: "single", orientation: "horizontal", topN: 7 },
@@ -741,6 +795,38 @@ export function savingsLayout(): Layout {
     { i: "bmbi_supplier", x: 0, y: 8, w: 4, h: 8 }, { i: "bmbi_change", x: 4, y: 8, w: 4, h: 8 }, { i: "bmbi_origin", x: 8, y: 8, w: 4, h: 8 },
     { i: "bmbi_lines", x: 0, y: 16, w: 12, h: 13 },
   ]), unit: BMB_UNIT };
+
+  const alfoah = { ...page("alfoah", "Export freight margin", [
+    { id: "alf_hero", type: "hero", title: "Al Foah export freight margin", metric: sav(ALF), caption: "AED between the freight price given to sales and the freight paid", aside: { metric: cnt(ALF), label: "containers" }, progress: { metric: cut(ALF), label: "of the sales price kept" }, trend: { dateField: "month", unit: "month" },
+      tiles: [{ label: "Per container", metric: avg("savings", ALF) }, { label: "Loss-making", metric: cnt(ALF_LOSS), onClick: { field: "savings", op: "lt", value: 0 } }, { label: "Their loss", metric: sav(ALF_LOSS), onClick: { field: "savings", op: "lt", value: 0 } }] },
+    { id: "alf_month", type: "bar", title: "Margin by loading month", subtitle: "AED, as the owner's pivot dates it", dimension: "month_label", metric: sav(ALF), filter: ALF, sort: "date", colorBy: "single", orientation: "vertical" },
+    { id: "alf_given", type: "kpi", title: "Price given to sales", metric: fee("old_fee", ALF), good: "none", secondary: { metric: fee("new_fee", ALF), label: "freight paid" } },
+    { id: "alf_best", type: "kpi", title: "Best container", metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY, filter: ALF }, good: "none", secondary: { metric: { agg: "min", field: "savings", format: "currency", currency: CURRENCY, filter: ALF }, label: "worst" } },
+    { id: "alf_customers", type: "kpi", title: "Customers", metric: { agg: "distinct", field: "partner", format: "integer", filter: ALF }, good: "none", secondary: { metric: { agg: "distinct", field: "country", format: "integer", filter: ALF }, label: "countries" } },
+    { id: "alf_loss_kpi", type: "kpi", title: "Containers at a loss", metric: cnt(ALF_LOSS), good: "down", onClick: { field: "savings", op: "lt", value: 0 }, secondary: { metric: sav(ALF_LOSS), label: "lost on them" } },
+    { id: "alf_customer", type: "bar", title: "Customers", subtitle: "AED margin by customer", dimension: "partner", metric: sav(ALF), filter: ALF, colorBy: "single", orientation: "horizontal", topN: 10, share: false },
+    { id: "alf_country", type: "rings", title: "Destinations", subtitle: "Share of the margin", dimension: "country", metric: sav(ALF), filter: ALF, topN: 5 },
+    { id: "alf_carrier", type: "bar", title: "Carriers", subtitle: "AED margin by carrier", dimension: "cur_agent", metric: sav(ALF), filter: ALF, colorBy: "single", orientation: "horizontal", topN: 8, share: false },
+    { type: "table", id: "alf_losses", title: "Containers at a loss", subtitle: "Freight paid above the price given to sales", filter: ALF_LOSS, columns: ["partner", "unit_ref", "country", "pod", "cur_agent", "loading_date", "old_fee", "new_fee", "savings"], sort: { field: "savings", dir: "asc" }, pageSize: 12 },
+    { id: "alf_costs", type: "cards", title: "Where the freight money goes", items: [
+      { label: "Carrier", metric: money("cost_carrier", ALF), caption: { metric: share("cost_carrier"), label: "of the cost" }, color: "#7c5cff" },
+      { label: "Transport", metric: money("cost_transport", ALF), caption: { metric: share("cost_transport"), label: "of the cost" }, color: "var(--c3)" },
+      { label: "Clearance", metric: money("cost_clearance", ALF), caption: { metric: share("cost_clearance"), label: "of the cost" }, color: "var(--c6)" },
+      { label: "Documentation", metric: money("cost_docs", ALF), caption: { metric: share("cost_docs"), label: "of the cost" }, color: "var(--c5)" },
+      { label: "Additional charges", metric: money("cost_extra", ALF), caption: { metric: share("cost_extra"), label: "of the cost" }, color: "var(--c2)" },
+    ] },
+    { id: "alf_status", type: "rings", title: "Shipment status", subtitle: "Containers by status", dimension: "ship_status", metric: cnt(ALF), filter: ALF, topN: 6, nullLabel: "No status typed" },
+    { id: "alf_incoterms", type: "bar", title: "Incoterms", subtitle: "AED margin by incoterm", dimension: "incoterms", metric: sav(ALF), filter: ALF, colorBy: "single", orientation: "horizontal", share: false },
+    { type: "table", id: "alf_lines", title: "Containers", subtitle: "Every container on the sheet with all its details; margin as typed", filter: ALF, columns: ["unit_ref", "partner", "booking", "reference", "incoterms", "vessel", "cur_agent", "container_type", "commodity", "port", "pod", "country", "loading_date", "ets", "eta", "eta_revised", "delay_days", "ship_status", "cost_carrier", "cost_transport", "cost_clearance", "cost_docs", "cost_extra", "new_fee", "old_fee", "savings"], sort: { field: "loading_date", dir: "desc" }, search: true, pageSize: 30 },
+  ], [
+    { i: "alf_hero", x: 0, y: 0, w: 5, h: 8 }, { i: "alf_month", x: 5, y: 0, w: 7, h: 8 },
+    { i: "alf_given", x: 0, y: 8, w: 3, h: 3 }, { i: "alf_best", x: 3, y: 8, w: 3, h: 3 }, { i: "alf_customers", x: 6, y: 8, w: 3, h: 3 }, { i: "alf_loss_kpi", x: 9, y: 8, w: 3, h: 3 },
+    { i: "alf_customer", x: 0, y: 11, w: 5, h: 9 }, { i: "alf_country", x: 5, y: 11, w: 3, h: 9 }, { i: "alf_carrier", x: 8, y: 11, w: 4, h: 9 },
+    { i: "alf_costs", x: 0, y: 20, w: 12, h: 3 },
+    { i: "alf_status", x: 0, y: 23, w: 7, h: 8 }, { i: "alf_incoterms", x: 7, y: 23, w: 5, h: 8 },
+    { i: "alf_losses", x: 0, y: 31, w: 12, h: 9 },
+    { i: "alf_lines", x: 0, y: 40, w: 12, h: 16 },
+  ]), unit: ALFOAH_UNIT };
 
   const road = page("road", "Road", [
     { id: "road_hero", type: "hero", title: "Savings at the Sila border", metric: sav(ROAD), caption: "AED, Al Sahal → Al Gharbeya", aside: { metric: units(ROAD), label: "trucks cleared" }, progress: { metric: cut(ROAD), label: "of the old fees cut" }, trend: { dateField: "month", unit: "month" },
@@ -820,7 +906,7 @@ export function savingsLayout(): Layout {
       { kind: "select", field: "country", label: "Country" },
       { kind: "search", field: "reference", label: "Search" },
     ],
-    pages: [overview, { ...road, unit: AAFB_UNIT }, { ...sea, unit: AAFB_UNIT }, { ...other, unit: AAFB_UNIT }, bmb, bmbImport, tie, register, quality],
-    switcher: { field: "team", label: "Business unit", all: "Group", allColor: "#4f46e5", options: [{ value: AAFB_UNIT, color: "#12965e" }, { value: BMB_UNIT, color: "#e2701d" }] },
+    pages: [overview, { ...road, unit: AAFB_UNIT }, { ...sea, unit: AAFB_UNIT }, { ...other, unit: AAFB_UNIT }, bmb, bmbImport, alfoah, tie, register, quality],
+    switcher: { field: "team", label: "Business unit", all: "Group", allColor: "#4f46e5", options: [{ value: AAFB_UNIT, color: "#12965e" }, { value: BMB_UNIT, color: "#e2701d" }, { value: ALFOAH_UNIT, color: "#7c5cff" }] },
   } as Layout;
 }
