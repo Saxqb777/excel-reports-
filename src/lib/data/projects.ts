@@ -21,6 +21,8 @@ export interface ProjectSummary {
   shareToken: string;
   shareEnabled: boolean;
   hasSharePassword: boolean;
+  /** A password is needed to see anything of the project (settings.viewPasswordHash). */
+  hasViewLock?: boolean;
   /** An update password is set: uploads, restores, deletes and the lock itself need the unlock cookie. */
   hasUpdateLock: boolean;
   currentUploadId: string | null;
@@ -47,7 +49,7 @@ export function schemaHash(s: SchemaMap): string {
 }
 
 /** Keys of projects.settings that never leave the server: the cookie-signing secret and the update password hash (read by src/lib/share/auth.ts). */
-const SECRET_SETTINGS = ["shareSecret", "updatePasswordHash"];
+const SECRET_SETTINGS = ["shareSecret", "updatePasswordHash", "viewPasswordHash"];
 function publicSettings(s: Record<string, unknown>): Record<string, unknown> {
   const out = { ...s };
   for (const k of SECRET_SETTINGS) delete out[k];
@@ -55,11 +57,12 @@ function publicSettings(s: Record<string, unknown>): Record<string, unknown> {
 }
 
 function toSummary(p: ProjectRow): ProjectSummary {
-  const lock = p.settings.updatePasswordHash;
+  const lock = p.settings.updatePasswordHash, vlock = p.settings.viewPasswordHash;
   return {
     id: p.id, slug: p.slug, name: p.name, clientName: p.clientName, description: p.description,
     theme: p.theme, layout: p.layout, schemaMap: p.schemaMap, settings: publicSettings(p.settings),
     shareToken: p.shareToken, shareEnabled: p.shareEnabled, hasSharePassword: Boolean(p.sharePasswordHash), hasUpdateLock: typeof lock === "string" && lock.length > 0,
+    hasViewLock: typeof vlock === "string" && vlock.length > 0,
     currentUploadId: p.currentUploadId, updatedAt: p.updatedAt.toISOString(), createdAt: p.createdAt.toISOString(),
   };
 }
@@ -86,7 +89,7 @@ function readFixtures(): Fixture[] {
   if (!FIXTURE_DIR) return [];
   return readdirSync(FIXTURE_DIR).filter((f) => f.endsWith(".json")).map((f) => {
     const fx = JSON.parse(readFileSync(path.join(FIXTURE_DIR, f), "utf8")) as Fixture;
-    return { ...fx, project: { ...fx.project, hasUpdateLock: Boolean(process.env.MERIDIAN_FIXTURE_LOCK) } };
+    return { ...fx, project: { ...fx.project, hasUpdateLock: Boolean(process.env.MERIDIAN_FIXTURE_LOCK), hasViewLock: Boolean(process.env.MERIDIAN_FIXTURE_VIEW_LOCK) } };
   });
 }
 

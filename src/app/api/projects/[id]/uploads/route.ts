@@ -2,7 +2,7 @@ import type { NextRequest } from "next/server";
 import { getProjectById, listUploads } from "@/lib/data/projects";
 import { addUpload, type HeaderMapping } from "@/lib/data/uploads";
 import { hasDatabase } from "@/lib/db/client";
-import { hasUpdateAccess, lockedResponse } from "@/lib/share/auth";
+import { hasUpdateAccess, lockedResponse, viewGuard } from "@/lib/share/auth";
 import { incomingPrefix, readBlobBuffer, type StoredFile } from "@/lib/storage/files";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +12,7 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/api/projects/[i
   const { id } = await ctx.params;
   const project = await getProjectById(id);
   if (!project) return Response.json({ error: "Project not found" }, { status: 404 });
+  { const denied = await viewGuard(project.id); if (denied) return denied; }
   const uploads = await listUploads(project.id);
   return Response.json({ uploads, currentUploadId: project.currentUploadId });
 }
@@ -21,6 +22,7 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/projects/[i
   const { id } = await ctx.params;
   const project = await getProjectById(id);
   if (!project) return Response.json({ error: "Project not found" }, { status: 404 });
+  { const denied = await viewGuard(project.id); if (denied) return denied; }
   if (!(await hasUpdateAccess(project.id))) return lockedResponse();
   const form = await req.formData();
   const file = form.get("file");

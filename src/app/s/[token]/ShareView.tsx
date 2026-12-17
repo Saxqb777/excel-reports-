@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getCurrentUpload, getSnapshot, type ProjectSummary } from "@/lib/data/projects";
 import { getIntelligence } from "@/lib/data/intelligence";
-import { hasShareAccess } from "@/lib/share/auth";
+import { hasShareAccess, hasViewAccess } from "@/lib/share/auth";
+import { ViewGate } from "@/components/dashboard/ViewGate";
 import { DashboardClient } from "@/components/dashboard/DashboardClient";
 import { PasswordGate } from "./PasswordGate";
 
@@ -33,6 +34,7 @@ export function shareMetadata(project: ProjectSummary | null, host: string | nul
 /** The read-only dashboard behind a share link (or a vanity domain), with the optional password gate. */
 export async function ShareView({ project, searchParams }: { project: ProjectSummary; searchParams: SearchParams }) {
   if (!project.shareEnabled) notFound();
+  if (project.hasViewLock && !(await hasViewAccess(project.id))) return <ViewGate projectId={project.id} name={project.name} monogram={project.theme.monogram} primary={project.theme.primary} />;
   if (!(await hasShareAccess(project))) return <PasswordGate token={project.shareToken} name={project.name} clientName={project.clientName} primary={project.theme.primary} />;
   const [snapshot, upload] = await Promise.all([getSnapshot(project), getCurrentUpload(project)]);
   if (!snapshot) return <main className="mx-auto max-w-xl px-6 py-24 text-ink-2">This dashboard has no data yet.</main>;

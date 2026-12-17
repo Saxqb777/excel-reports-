@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { getProjectById } from "@/lib/data/projects";
-import { hasUpdateAccess } from "@/lib/share/auth";
+import { hasUpdateAccess, hasViewAccess } from "@/lib/share/auth";
 import { incomingPrefix } from "@/lib/storage/files";
 
 export const dynamic = "force-dynamic";
@@ -21,6 +21,7 @@ export async function POST(req: NextRequest, ctx: RouteContext<"/api/projects/[i
       body,
       request: req,
       onBeforeGenerateToken: async (pathname) => {
+        if (!(await hasViewAccess(project.id))) throw new Error("This dashboard is password protected.");
         if (!(await hasUpdateAccess(project.id))) throw new Error("This dashboard's data is locked. Enter the update password to continue.");
         if (!pathname.startsWith(incomingPrefix(project.id)) || pathname.includes("..")) throw new Error("Uploads go to this project's own folder.");
         if (!/\.(xlsx|xlsm|xlsb|xls|csv)$/i.test(pathname)) throw new Error("Upload an Excel or CSV file.");

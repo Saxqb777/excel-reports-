@@ -23,7 +23,7 @@ export async function GET(_req: NextRequest, ctx: RouteContext<"/og/[token]">) {
   const { token } = await ctx.params;
   const project = await getProjectByShareToken(token);
   if (!project || !project.shareEnabled) return new Response("Not found", { status: 404 });
-  const locked = project.hasSharePassword;
+  const locked = project.hasSharePassword || Boolean(project.hasViewLock);
   const [snapshot, upload] = locked ? [null, null] : await Promise.all([getSnapshot(project), getCurrentUpload(project)]);
   const accent = /^#[0-9a-f]{6}$/i.test(project.theme.primary) ? project.theme.primary : "#4d8dff";
   const monogram = (project.theme.monogram ?? project.name.slice(0, 2)).toUpperCase();

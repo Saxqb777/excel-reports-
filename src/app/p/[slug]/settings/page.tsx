@@ -3,6 +3,8 @@ import { notFound, redirect } from "next/navigation";
 import { getProjectBySlug, listUploads } from "@/lib/data/projects";
 import { SettingsForm } from "./SettingsForm";
 import { ThemeToggle } from "@/components/dashboard/ThemeToggle";
+import { ViewGate } from "@/components/dashboard/ViewGate";
+import { hasViewAccess } from "@/lib/share/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +13,7 @@ export default async function SettingsPage(props: PageProps<"/p/[slug]/settings"
   const project = await getProjectBySlug(slug);
   if (!project) notFound();
   if (project.slug !== slug) redirect(`/p/${project.slug}/settings`);
+  if (project.hasViewLock && !(await hasViewAccess(project.id))) return <ViewGate projectId={project.id} name={project.name} monogram={project.theme.monogram} primary={project.theme.primary} />;
   const uploads = await listUploads(project.id);
   return (
     <main className="min-h-screen bg-bg">

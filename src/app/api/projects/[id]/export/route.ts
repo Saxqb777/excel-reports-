@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { getProjectById } from "@/lib/data/projects";
-import { shareSecret, shareCookieName, signShare } from "@/lib/share/auth";
+import { shareSecret, shareCookieName, signShare, viewCookieName, viewCookieValue, viewGuard } from "@/lib/share/auth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -13,6 +13,7 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/projects/[id
   const { id } = await ctx.params;
   const project = await getProjectById(id);
   if (!project) return Response.json({ error: "Project not found" }, { status: 404 });
+  { const denied = await viewGuard(project.id); if (denied) return denied; }
   const url = new URL(req.url);
   const format = url.searchParams.get("format") === "pdf" ? "pdf" : "png";
   const theme = url.searchParams.get("theme") === "light" ? "light" : "dark";
@@ -39,6 +40,9 @@ export async function GET(req: NextRequest, ctx: RouteContext<"/api/projects/[id
       const secret = await shareSecret(project);
       await page.setCookie({ name: shareCookieName(project.shareToken), value: signShare(project.shareToken, secret), url: origin });
     }
+    // The same for a view password: the caller is signed in (checked above), so the renderer is too.
+    const view = await viewCookieValue(project.id);
+    if (view) await page.setCookie({ name: viewCookieName(project.id), value: view, url: origin });
     const stamp = new Date().toISOString().slice(0, 16).replace("T", "-").replace(":", "");
     const safeName = project.name.replace(/[^\w\-]+/g, "_");
     if (format === "png") {

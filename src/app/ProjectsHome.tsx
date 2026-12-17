@@ -19,7 +19,8 @@ function headline(layout: { pages: { widgets: unknown[] }[] }, snapshot: Snapsho
 export async function ProjectsHome() {
   const projects = await listProjects();
   const cards = await Promise.all(projects.map(async (p) => {
-    const snapshot = await getSnapshot(p).catch(() => null);
+    // A project with a view password shows no figures on the hub, only its name.
+    const snapshot = p.hasViewLock ? null : await getSnapshot(p).catch(() => null);
     const domains = Array.isArray(p.settings.domains) ? (p.settings.domains as string[]) : [];
     return { ...p, figures: headline(p.layout, snapshot), domain: domains[0] ?? null };
   }));
@@ -71,7 +72,7 @@ export async function ProjectsHome() {
                       ))}
                     </dl>
                   ) : (
-                    <div className="border-t border-line pt-4 text-[14px] text-ink-3">No data yet. Open it to upload the workbook.</div>
+                    <div className="border-t border-line pt-4 text-[14px] text-ink-3">{p.hasViewLock ? "Password protected. Open it to sign in." : "No data yet. Open it to upload the workbook."}</div>
                   )}
                   <div className="mt-auto flex items-center justify-between gap-3 text-[13.5px] text-ink-3">
                     <span className="num truncate">{p.upload ? <>Updated {formatDateTime(p.upload.uploadedAt)} · v{p.upload.versionNo}</> : "No upload yet"}</span>

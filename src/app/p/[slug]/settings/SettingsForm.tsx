@@ -22,6 +22,7 @@ export function SettingsForm({ project, uploads }: { project: ProjectSummary; up
   const [busy, setBusy] = useState(false);
   const [armed, setArmed] = useState(false);
   const [lockPassword, setLockPassword] = useState("");
+  const [viewPassword, setViewPassword] = useState("");
 
   const patch = async (body: Record<string, unknown>, ok: string) => {
     setBusy(true); setStatus(null);
@@ -33,6 +34,10 @@ export function SettingsForm({ project, uploads }: { project: ProjectSummary; up
   const saveLock = async (password: string | null) => {
     await patch({ updateLock: { password } }, password ? "Update lock set. This browser stays unlocked; every other one is asked for the password." : "Update lock removed.");
     setLockPassword("");
+  };
+  const saveView = async (password: string | null) => {
+    await patch({ viewLock: { password } }, password ? "View password set. This browser stays signed in; everyone else is asked for the password before seeing anything." : "View password removed. Anyone with the link can see the dashboard again.");
+    setViewPassword("");
   };
   const saveIdentity = () => patch({ name, clientName: clientName || null, description: description || null, theme: { primary, mode, monogram: monogram || undefined } }, "Saved. The dashboard uses the new identity on next load.");
   const saveSchema = () => patch({ schemaFields: fields.map((f) => ({ id: f.id, label: f.label, role: f.role, hidden: f.hidden ?? false })) }, "Schema saved. The snapshot rebuilds automatically.");
@@ -122,8 +127,18 @@ export function SettingsForm({ project, uploads }: { project: ProjectSummary; up
         </section>
 
         <section className="bg-bg p-5 lg:col-span-2">
+          <h2 className="label-strong mb-1">View password</h2>
+          <p className="mb-3 text-[14px] text-ink-3">{project.hasViewLock ? "On. Nobody sees the dashboard, its share link, settings, exports or the upload template without this password. Each browser stays signed in for 30 days; changing the password signs everyone out." : "Optional. Ask for a password before anyone can see the dashboard, its share link, settings, exports or the upload template."}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input type="password" className="field w-60" placeholder={project.hasViewLock ? "New password" : "Set a password"} value={viewPassword} onChange={(e) => setViewPassword(e.target.value)} aria-label="View password" autoComplete="new-password" />
+            <button type="button" className="btn btn-accent" disabled={busy || viewPassword.length < 4} onClick={() => void saveView(viewPassword)}>{project.hasViewLock ? "Change" : "Set"}</button>
+            {project.hasViewLock && <button type="button" className="btn" disabled={busy} onClick={() => void saveView(null)}>Remove</button>}
+          </div>
+        </section>
+
+        <section className="bg-bg p-5 lg:col-span-2">
           <h2 className="label-strong mb-1">Update lock</h2>
-          <p className="mb-3 text-[14px] text-ink-3">{project.hasUpdateLock ? "A password is asked for before anyone can update the data, restore or delete a version, delete the project or change this lock. Viewing stays open." : "Optional. Ask for a password before anyone with the link can update the data, restore or delete a version, or delete the project. Viewing stays open."}</p>
+          <p className="mb-3 text-[14px] text-ink-3">{project.hasUpdateLock ? "A password is asked for before anyone can update the data, restore or delete a version, delete the project or change this lock." : "Optional. Ask for a password before anyone with the link can update the data, restore or delete a version, or delete the project."}</p>
           <div className="flex flex-wrap items-center gap-2">
             <input type="password" className="field w-60" placeholder={project.hasUpdateLock ? "New password" : "Set a password"} value={lockPassword} onChange={(e) => setLockPassword(e.target.value)} aria-label="Update password" autoComplete="new-password" />
             <button type="button" className="btn btn-accent" disabled={busy || lockPassword.length < 4} onClick={() => void saveLock(lockPassword)}>{project.hasUpdateLock ? "Change" : "Set"}</button>

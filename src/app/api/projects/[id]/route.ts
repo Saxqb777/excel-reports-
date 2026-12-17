@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, hasDatabase, schema } from "@/lib/db/client";
 import { getProjectById } from "@/lib/data/projects";
-import { hashPassword, hasUpdateAccess, lockedResponse, setUpdatePassword } from "@/lib/share/auth";
+import { hashPassword, hasUpdateAccess, lockedResponse, setUpdatePassword, setViewPassword, viewGuard } from "@/lib/share/auth";
 import type { Layout, Theme } from "@/lib/dashboard/types";
 import type { SchemaMap } from "@/lib/schema/types";
 
@@ -19,12 +19,15 @@ const PatchZ = z.object({
   share: z.object({ enabled: z.boolean().optional(), password: z.string().max(200).nullable().optional() }).optional(),
   /** Set (string) or remove (null) the update password; needs the unlock cookie when a lock is already on. */
   updateLock: z.object({ password: z.string().min(4).max(200).nullable() }).optional(),
+  /** Set (string) or remove (null) the password needed to see the project at all. */
+  viewLock: z.object({ password: z.string().min(4).max(200).nullable() }).optional(),
 });
 
 export async function GET(_req: NextRequest, ctx: RouteContext<"/api/projects/[id]">) {
   const { id } = await ctx.params;
   const project = await getProjectById(id);
   if (!project) return Response.json({ error: "Project not found" }, { status: 404 });
+  { const denied = await viewGuard(project.id); if (denied) return denied; }
   return Response.json({ project });
 }
 
@@ -32,6 +35,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/projects/[
   const { id } = await ctx.params;
   const project = await getProjectById(id);
   if (!project) return Response.json({ error: "Project not found" }, { status: 404 });
+  { const denied = await viewGuard(project.id); if (denied) return denied; }
   const parsed = PatchZ.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return Response.json({ error: "Invalid request", issues: parsed.error.issues }, { status: 400 });
   const b = parsed.data;
@@ -58,10 +62,18 @@ export async function PATCH(req: NextRequest, ctx: RouteContext<"/api/projects/[
     if (project.hasUpdateLock && !(await hasUpdateAccess(project.id))) return lockedResponse();
     lockCookie = await setUpdatePassword(project.id, b.updateLock.password);
   }
+  let viewCookie: string | null = null;
+  if (b.viewLock) {
+    if (!hasDatabase()) return Response.json({ error: "The view password needs a database." }, { status: 400 });
+    // Changing who can see the dashboard is a change to the project: it needs the update password when one is set.
+    if (project.hasUpdateLock && !(await hasUpdateAccess(project.id))) return lockedResponse();
+    viewCookie = await setViewPassword(project.id, b.viewLock.password);
+  }
   await db().update(schema.projects).set(set).where(eq(schema.projects.id, project.id));
   const updated = await getProjectById(project.id);
   const res = Response.json({ project: updated });
   if (lockCookie) res.headers.append("Set-Cookie", lockCookie);
+  if (viewCookie) res.headers.append("Set-Cookie", viewCookie);
   return res;
 }
 
@@ -69,6 +81,7 @@ export async function DELETE(req: NextRequest, ctx: RouteContext<"/api/projects/
   const { id } = await ctx.params;
   const project = await getProjectById(id);
   if (!project) return Response.json({ error: "Project not found" }, { status: 404 });
+  { const denied = await viewGuard(project.id); if (denied) return denied; }
   if (!(await hasUpdateAccess(project.id))) return lockedResponse();
   const body = (await req.json().catch(() => ({}))) as { confirm?: string };
   const confirm = body.confirm ?? new URL(req.url).searchParams.get("confirm") ?? "";
