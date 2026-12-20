@@ -46,7 +46,7 @@ export interface AlFoahRow {
   costs: { carrier: number | null; transport: number | null; clearance: number | null; docs: number | null; extra: number | null };
   sales: string | null; fpol: string | null; weightT: number | null; transit: number | null; planned: number | null; late: number | null; fixes: { field: string; from: string; to: string; reason: string }[];
 }
-export interface AlFoahResult { rows: AlFoahRow[]; sheetName: string; margin: number; losses: { rows: number; margin: number }; noContainer: number; mismatches: number; mismatchSum: number; mismatchBait: number; pivot: number | null }
+export interface AlFoahResult { rows: AlFoahRow[]; sheetName: string; margin: number; losses: { rows: number; margin: number }; noContainer: number; mismatches: number; mismatchSum: number; mismatchBait: number; pivot: number | null; pivotVolume: { containers: number; tonnes: number } | null; tonnes: number }
 
 const titled = (v: string) => v.replace(/\s+/g, " ").trim().replace(/(^|[\s(/-])([a-z])/g, (_m, a: string, b: string) => a + b.toUpperCase());
 const pickCountry = (v: string | null) => (v ? (v.trim().toLowerCase() === "netherland" ? "Netherlands" : COUNTRIES[v.trim().toLowerCase()] ?? titled(v)) : null);
@@ -129,18 +129,24 @@ export function readAlFoah(sheet: ParsedSheet, wb?: ParsedWorkbook): AlFoahResul
       costs: { carrier: num(g(r, "carrier 4")), transport: num(g(r, "transport 4")), clearance: num(g(r, "clearance 4")), docs: num(g(r, "documentation charge")), extra: num(g(r, "additional charge 3")) },
     });
   }
-  // The owner's pivot (Sheet1): its Grand Total of "Sum of Margin", to reconcile against.
-  let pivot: number | null = null;
+  // The owner's pivots (Sheet1): the Grand Total of "Sum of Margin" and, in the newer file, of containers and tonnage by month.
+  let pivot: number | null = null, pivotVolume: { containers: number; tonnes: number } | null = null;
   for (const grid of Object.values(wb?.grids ?? {})) {
-    if (!grid.some((row) => row.some((c) => typeof c === "string" && /sum of margin/i.test(c)))) continue;
+    let section: "margin" | "volume" | null = null;
     for (const row of grid) {
+      const cells = row.filter((c): c is string => typeof c === "string").map((c) => c.trim().toLowerCase());
+      if (cells.some((c) => /sum of margin/.test(c))) { section = "margin"; continue; }
+      if (cells.some((c) => /container/.test(c)) && cells.some((c) => /^ton/.test(c))) { section = "volume"; continue; }
       const i = row.findIndex((c) => typeof c === "string" && /^grand total$/i.test(c.trim()));
-      if (i < 0) continue;
+      if (i < 0 || !section) continue;
       const nums = row.slice(i + 1).filter((c): c is number => typeof c === "number");
-      if (nums.length) pivot = nums[nums.length - 1];
+      if (!nums.length) continue; // "Grand Total" as a column heading
+      if (section === "margin" && nums.length && pivot === null) pivot = nums[nums.length - 1];
+      if (section === "volume" && nums.length >= 2 && pivotVolume === null) pivotVolume = { containers: nums[0], tonnes: nums[1] };
+      section = null;
     }
   }
-  return { rows: out, sheetName: cleanText(sheet.name), margin, losses: { rows: lossRows, margin: lossSum }, noContainer, mismatches, mismatchSum, mismatchBait, pivot };
+  return { rows: out, sheetName: cleanText(sheet.name), margin, losses: { rows: lossRows, margin: lossSum }, noContainer, mismatches, mismatchSum, mismatchBait, pivot, pivotVolume, tonnes: out.reduce((t, r) => t + (r.weightT ?? 0), 0) };
 }
 
 /** The reconciliation line for Al Foah. */
@@ -148,6 +154,7 @@ export function alFoahRecon(a: AlFoahResult): Record<string, ColumnValue> {
   const notes = [
     `Al Foah's saving is the margin between the freight price given to sales and the freight actually paid, taken exactly as the sheet has it, dated by the loading date as the owner's pivot is.`,
     a.pivot !== null ? (Math.abs(a.pivot - a.margin) < 1 ? `The owner's pivot (Sheet1) shows ${fmt(a.pivot)}: it matches.` : `The owner's pivot (Sheet1) shows ${fmt(a.pivot)}, ${fmt(Math.abs(a.pivot - a.margin))} AED ${a.pivot > a.margin ? "more" : "less"} than the rows add up to.`) : "",
+    a.pivotVolume ? (Math.abs(a.pivotVolume.containers - a.rows.length) < 1 && Math.abs(a.pivotVolume.tonnes - a.tonnes) < 1 ? `His containers and tonnage pivot (${fmt(a.pivotVolume.containers)} containers, ${fmt(a.pivotVolume.tonnes)} t) matches the rows.` : `His containers and tonnage pivot shows ${fmt(a.pivotVolume.containers)} containers and ${fmt(a.pivotVolume.tonnes)} t; the rows give ${fmt(a.rows.length)} and ${fmt(a.tonnes)} t.`) : "",
     a.losses.rows ? `${a.losses.rows} containers cost more than the price given to sales (${fmt(a.losses.margin)} AED); they are counted, as in the sheet.` : "",
     a.noContainer ? `${a.noContainer} rows have no container number yet; they are counted, as in the sheet.` : "",
     a.mismatches ? `On ${a.mismatches} rows (${a.mismatchBait} of them Bait Al Tamour) the margin is a typed number instead of the formula price given minus cost, and costs were added to those rows afterwards (an additional charge, clearance), so their margin is ${fmt(Math.abs(a.mismatchSum))} AED ${a.mismatchSum > 0 ? "higher" : "lower"} than the costs now on the rows give. The sheet's figure is used, as agreed; on the latest costs the Al Foah margin would be ${fmt(a.margin - a.mismatchSum)} AED. Each row is listed on the Data quality page.` : "",
