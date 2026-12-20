@@ -44,15 +44,32 @@ export interface AlFoahRow {
   status: string | null; given: number | null; cost: number | null; margin: number | null; note: string | null;
   vessel: string | null; containerType: string | null; loading: number | null; ets: number | null; eta: number | null; etaRevised: number | null; delay: number | null;
   costs: { carrier: number | null; transport: number | null; clearance: number | null; docs: number | null; extra: number | null };
+  sales: string | null; fpol: string | null; weightT: number | null; transit: number | null; planned: number | null; late: number | null; fixes: { field: string; from: string; to: string; reason: string }[];
 }
 export interface AlFoahResult { rows: AlFoahRow[]; sheetName: string; margin: number; losses: { rows: number; margin: number }; noContainer: number; mismatches: number; mismatchSum: number; mismatchBait: number; pivot: number | null }
 
-const pickCountry = (v: string | null) => (v ? COUNTRIES[v.trim().toLowerCase()] ?? v.trim().replace(/\b[a-z]/g, (m) => m.toUpperCase()) : null);
+const titled = (v: string) => v.replace(/\s+/g, " ").trim().replace(/(^|[\s(/-])([a-z])/g, (_m, a: string, b: string) => a + b.toUpperCase());
+const pickCountry = (v: string | null) => (v ? (v.trim().toLowerCase() === "netherland" ? "Netherlands" : COUNTRIES[v.trim().toLowerCase()] ?? titled(v)) : null);
+/** Port spellings as typed in the sheet, folded to one name each (display only). */
+const PORTS: Record<string, string> = {
+  "khor al fakkan": "Khor Fakkan", "khorfakkan": "Khor Fakkan", "khor fakkan": "Khor Fakkan", sohar: "Sohar", "al saad": "Al Saad", fujairah: "Fujairah", mersin: "Mersin",
+  "khalifa port": "Khalifa Port", "jebel ali": "Jebel Ali", "iskenderun": "Iskenderun", "i̇skenderun": "Iskenderun", iskenderum: "Iskenderun", jeddah: "Jeddah", rijeka: "Rijeka",
+  "nhava sheva": "Nhava Sheva", jakarta: "Jakarta", "jakarta port": "Jakarta", chittagong: "Chittagong", mombasa: "Mombasa", mogadishu: "Mogadishu", pranagua: "Paranagua", paranagua: "Paranagua",
+  "dar es salaam": "Dar es Salaam", "progreso, mexico": "Progreso", "puerto progreso": "Progreso", klang: "Port Klang", "götheborg": "Gothenburg", gotheborg: "Gothenburg", bureimi: "Buraimi",
+};
+const pickPort = (v: string | null) => { if (!v) return null; const t = v.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim(); return PORTS[t.toLowerCase()] ?? titled(t); };
+/** Carriers typed in different cases (display only); GCS/MSC is a separate booking route and stays apart. */
+const CARRIERS: Record<string, string> = { msc: "MSC", ganges: "Ganges", "bait alez": "Bait Alez", "gt line": "GT Line", "cma cgm": "CMA CGM", kmtc: "KMTC", ascl: "ASCL" };
+const pickCarrier = (v: string | null) => (v ? CARRIERS[v.trim().toLowerCase()] ?? v.trim() : null);
+const pickCustomer = (v: string | null) => { if (!v) return null; const t = v.replace(/\s+/g, " ").trim(); return /^bait al tamou?r$/i.test(t) ? "Bait Al Tamour" : t; };
+const DAY = 86400000;
+const dstr = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const status = (v: string | null) => {
   if (!v) return null;
   const s = v.toLowerCase();
   if (/deliver/.test(s)) return "Delivered";
-  if (/transit/.test(s)) return "In transit";
+  if (/transit/.test(s)) return "In transit"; // "In-Transit" and "In Transit"
+  if (/cheas|chas/.test(s)) return "Chased";
   if (/origin|port/.test(s)) return "At origin port";
   if (/plan/.test(s)) return "Planned";
   if (/return/.test(s)) return "Returned";
@@ -71,6 +88,26 @@ export function readAlFoah(sheet: ParsedSheet, wb?: ParsedWorkbook): AlFoahResul
     // A container row names a customer, or carries a container, a BL or a margin. The totals line under a table has none of these.
     if (!customer && !container && !text(g(r, "bl number")) && m === null) continue;
     const loading = toMs(g(r, "loading date")), ets = toMs(g(r, "ets"));
+    let eta = toMs(g(r, "eta")), etaRevised = toMs(g(r, "revised eta"));
+    const fixes: AlFoahRow["fixes"] = [];
+    // A planned sailing in late December with an arrival typed in January or February of the same year: the arrival is next year.
+    const nextYear = (ms: number | null, field: string) => {
+      if (ms === null || ets === null || ets - ms < 180 * DAY) return ms;
+      const d = new Date(ms); const fixed = Date.UTC(d.getUTCFullYear() + 1, d.getUTCMonth(), d.getUTCDate());
+      fixes.push({ field, from: dstr(ms), to: dstr(fixed), reason: `Sails ${dstr(ets)} but the ${field} was typed in the year before; read as the next year.` });
+      return fixed;
+    };
+    eta = nextYear(eta, "ETA"); etaRevised = nextYear(etaRevised, "Revised ETA");
+    if (loading !== null && ets !== null && ets < loading) fixes.push({ field: "ETS", from: dstr(ets), to: "kept as typed", reason: `Sailing date ${dstr(ets)} is before the loading date ${dstr(loading)}; worth checking in the sheet.` });
+    // Transit = latest arrival date − sailing date (the sheet's "Revised TT"), planned = ETA − sailing date; worked out from the dates.
+    const arrive = etaRevised ?? eta;
+    const transit = arrive !== null && ets !== null ? Math.round((arrive - ets) / DAY) : null;
+    const planned = eta !== null && ets !== null ? Math.round((eta - ets) / DAY) : null;
+    const delayDays = etaRevised !== null && eta !== null ? Math.round((etaRevised - eta) / DAY) : num(g(r, "delay days"));
+    const unitTxt = (text(g(r, "ton kg")) ?? "ton").toLowerCase();
+    const w = num(g(r, "total weight"));
+    const weightT = w === null || w === 0 ? null : /kg/.test(unitTxt) ? w / 1000 : w;
+    const salesRaw = text(g(r, "sales person"));
     let note: string | null = null;
     // The margin is normally the formula "price given − cost"; here it was typed as a number and the cost changed after.
     if (m !== null && given !== null && cost !== null && Math.abs(given - cost - m) > 1) {
@@ -81,11 +118,13 @@ export function readAlFoah(sheet: ParsedSheet, wb?: ParsedWorkbook): AlFoahResul
     if (m !== null) { margin += m; if (m < 0) { lossRows++; lossSum += m; } }
     const bl = text(g(r, "bl number")), booking = text(g(r, "booking number"));
     out.push({
-      sheetRow: r.row, line: `ALF-${r.row}`, container, bl, booking, customer: customer ? customer.replace(/\s+/g, " ").trim() : null, incoterms: text(g(r, "incoterms")),
-      carrier: text(g(r, "carrier")), product: text(g(r, "product name")), pol: text(g(r, "pol")), country: pickCountry(text(g(r, "pod country"))), pod: text(g(r, "pod")),
+      sheetRow: r.row, line: `ALF-${r.row}`, container, bl, booking, customer: pickCustomer(customer), incoterms: text(g(r, "incoterms")),
+      carrier: pickCarrier(text(g(r, "carrier"))), product: text(g(r, "product name")), pol: pickPort(text(g(r, "pol"))), country: pickCountry(text(g(r, "pod country"))), pod: pickPort(text(g(r, "pod"))),
       date: loading ?? ets, dateSource: loading ? "Loading date" : ets ? "Sailing date" : "No date", status: status(text(g(r, "shipment status"))), given, cost, margin: m, note,
       vessel: text(g(r, "vessel name")), containerType: (() => { const c = text(g(r, "container type")); return c ? c.replace(/\s+/g, "").toUpperCase() : null; })(),
-      loading, ets, eta: toMs(g(r, "eta")), etaRevised: toMs(g(r, "revised eta")), delay: num(g(r, "delay days")),
+      loading, ets, eta, etaRevised, delay: delayDays,
+      sales: salesRaw ? titled(salesRaw) : null, fpol: pickPort(text(g(r, "fpol"))) ?? pickPort(text(g(r, "pol"))), weightT, transit: transit !== null && transit >= 0 ? transit : null, planned: planned !== null && planned >= 0 ? planned : null,
+      late: delayDays === null ? null : delayDays > 0 ? 1 : 0, fixes,
       // The sheet repeats Carrier / Transport / Clearance under Invoice Number, PO Number, Invoice Amount and Payment Status; the amounts are the 4th (Additional Charge: 3rd).
       costs: { carrier: num(g(r, "carrier 4")), transport: num(g(r, "transport 4")), clearance: num(g(r, "clearance 4")), docs: num(g(r, "documentation charge")), extra: num(g(r, "additional charge 3")) },
     });
