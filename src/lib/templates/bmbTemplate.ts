@@ -27,7 +27,7 @@ const STATUS: Record<"inv" | "agreed" | "none", CostStatus> = { inv: "Invoiced",
 
 /** One BL as BMB types it. */
 export interface BmbBl {
-  sheetRow?: number; date: number | null; eta: number | null; customer: string | null; destination: string | null; pol: string | null;
+  sheetRow?: number; date: number | null; eta: number | null; etaRevised?: number | null; arrival?: number | null; customer: string | null; destination: string | null; pol: string | null;
   carrier: string | null; forwarder: string | null; bl: string | null; booking: string | null; containers: number; containerNos: string[];
   product: string | null; bmbInvoice: string | null; cargoValue: number | null; invoiceNos: string | null; budgetPerContainer: number | null;
   carrierAed: number; noatumAed: number; docsAed: number; insured: boolean; insuranceAed: number | null; forwarderUsd: number; note: string | null;
@@ -36,6 +36,16 @@ export interface BmbBl {
 export interface BmbImport {
   sheetRow?: number; date: number | null; type: string | null; ref: string | null; supplier: string | null; origin: string | null; port: string | null;
   mode: string | null; units: number | null; change: string | null; before: number | null; after: number | null; note: string | null;
+}
+
+/** Transit as the template works it out: sailing → actual arrival, else revised ETA, else ETA; delay against the first ETA. */
+export function transitOf(b: Pick<BmbBl, "date" | "eta" | "etaRevised" | "arrival">, now = Date.now()) {
+  const arr = b.arrival ?? b.etaRevised ?? b.eta;
+  const day = 86400000;
+  const transit = b.date !== null && arr !== null ? Math.round((arr - b.date) / day) : null;
+  const delay = b.eta !== null && arr !== null ? Math.round((arr - b.eta) / day) : null;
+  const where = b.date === null ? null : b.arrival != null || (arr !== null && arr <= now) ? "Arrived" : b.date <= now ? "At sea" : "Not sailed yet";
+  return { arrive: arr, transit, delay, where };
 }
 
 /** The arithmetic the template's formulas do, in one place for the builder (cached results) and the reader. */
@@ -71,7 +81,8 @@ const toMs = (v: RawCell): number | null => {
 
 /** Export columns, in order: [header, key, kind]. "in" = typed by BMB, "calc" = a formula. */
 export const EXPORT_COLS = [
-  ["Sailing date", "date", "in"], ["ETA", "eta", "in"], ["Customer", "customer", "in"], ["Destination", "destination", "in"], ["Port of loading", "pol", "in"],
+  ["Sailing date", "date", "in"], ["ETA", "eta", "in"], ["Revised ETA", "etaRevised", "in"], ["Actual arrival", "arrival", "in"],
+  ["Transit (days)", "transit", "calc"], ["Delay (days)", "delay", "calc"], ["Where it is now", "whereNow", "calc"], ["Customer", "customer", "in"], ["Destination", "destination", "in"], ["Port of loading", "pol", "in"],
   ["Carrier", "carrier", "in"], ["Forwarder", "forwarder", "in"], ["BL number", "bl", "in"], ["Booking number", "booking", "in"],
   ["Containers", "containers", "in"], ["Container numbers", "containerNos", "in"], ["Product", "product", "in"], ["BMB invoice no.", "bmbInvoice", "in"],
   ["Cargo value per container (USD)", "cargoValue", "in"], ["Budget per container (USD)", "budgetPerContainer", "in"],
@@ -118,7 +129,7 @@ export function readTemplateBls(sheet: ParsedSheet): BmbBl[] {
     if (!bl && !booking && !nos.length && !(text(g(r, "customer")) && typedN)) continue;
     const insTyped = num(g(r, "insurance"));
     out.push({
-      sheetRow: r.row, date: toMs(g(r, "date")), eta: toMs(g(r, "eta")), customer: text(g(r, "customer")), destination: text(g(r, "destination")), pol: text(g(r, "pol")),
+      sheetRow: r.row, date: toMs(g(r, "date")), eta: toMs(g(r, "eta")), etaRevised: toMs(g(r, "etaRevised")), arrival: toMs(g(r, "arrival")), customer: text(g(r, "customer")), destination: text(g(r, "destination")), pol: text(g(r, "pol")),
       carrier: text(g(r, "carrier")), forwarder: (() => { const f = text(g(r, "forwarder")); return f && !/^none$/i.test(f) ? f : null; })(), bl, booking,
       containers: Math.max(1, Math.round(typedN ?? nos.length ?? 1) || 1), containerNos: nos, product: text(g(r, "product")), bmbInvoice: text(g(r, "bmbInvoice")),
       cargoValue: num(g(r, "cargoValue")), invoiceNos: text(g(r, "invoiceNos")), budgetPerContainer: num(g(r, "budgetPerContainer")),
@@ -173,6 +184,7 @@ export function blsToResult(bls: BmbBl[], sheetName: string): BmbResult {
       rows.push({
         sheetRow: b.sheetRow ?? 0, line, bl: ref, containers: f.n, container: c, customer: b.customer, goods: b.product, invoice: b.bmbInvoice, pol: b.pol,
         pod: b.destination, country: country(b.destination), carrier: b.carrier, forwarder: b.forwarder, date: b.date, dateSource: b.date ? "Sailing date" : "No date",
+        eta: b.eta, etaRevised: b.etaRevised ?? null, arrival: b.arrival ?? null,
         budgetUsd: f.budget === null ? null : f.budget / f.n, spentUsd: f.spent === null ? null : f.spent / f.n, savingUsd: f.perContainer, status: f.status, notes: i === 0 ? notes : [],
       });
     }
@@ -182,10 +194,11 @@ export function blsToResult(bls: BmbBl[], sheetName: string): BmbResult {
 
 // ---------- the inputs, kept with the upload so the template can be rebuilt ----------
 
+const DATE_KEYS = new Set(["date", "eta", "etaRevised", "arrival"]);
 const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
 export function inputAux(bls: BmbBl[], imports: BmbImport[]): AuxSheet {
   const rows: Record<string, ColumnValue>[] = [
-    ...bls.map((b) => ({ unit: BMB_UNIT, kind: "export", ...Object.fromEntries(Object.entries(b).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "Yes" : "No") : (k === "date" || k === "eta") ? iso(v as number | null) : (v as ColumnValue) ?? null])) })),
+    ...bls.map((b) => ({ unit: BMB_UNIT, kind: "export", ...Object.fromEntries(Object.entries(b).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "Yes" : "No") : DATE_KEYS.has(k) ? iso(v as number | null) : (v as ColumnValue) ?? null])) })),
     ...imports.map((m) => ({ unit: BMB_UNIT, kind: "import", ...Object.fromEntries(Object.entries(m).map(([k, v]) => [k, k === "date" ? iso(v as number | null) : (v as ColumnValue) ?? null])) })),
   ];
   return { id: "bmb_input", label: "BMB template inputs", columns: [{ id: "kind", label: "Kind", type: "string" }, { id: "bl", label: "BL", type: "string" }], rows };
@@ -195,7 +208,7 @@ export function fromInputAux(aux: AuxSheet | undefined): { bls: BmbBl[]; imports
   const n = (v: ColumnValue) => (typeof v === "number" ? v : null), s = (v: ColumnValue) => (typeof v === "string" && v ? v : null), d = (v: ColumnValue) => (typeof v === "string" && v ? Date.parse(v) : null);
   return {
     bls: rows.filter((r) => r.kind === "export").map((r) => ({
-      sheetRow: n(r.sheetRow) ?? undefined, date: d(r.date), eta: d(r.eta), customer: s(r.customer), destination: s(r.destination), pol: s(r.pol), carrier: s(r.carrier), forwarder: s(r.forwarder),
+      sheetRow: n(r.sheetRow) ?? undefined, date: d(r.date), eta: d(r.eta), etaRevised: d(r.etaRevised ?? null), arrival: d(r.arrival ?? null), customer: s(r.customer), destination: s(r.destination), pol: s(r.pol), carrier: s(r.carrier), forwarder: s(r.forwarder),
       bl: s(r.bl), booking: s(r.booking), containers: n(r.containers) ?? 1, containerNos: (s(r.containerNos) ?? "").split(/,\s*/).filter(Boolean), product: s(r.product), bmbInvoice: s(r.bmbInvoice),
       cargoValue: n(r.cargoValue), invoiceNos: s(r.invoiceNos), budgetPerContainer: n(r.budgetPerContainer), carrierAed: n(r.carrierAed) ?? 0, noatumAed: n(r.noatumAed) ?? 0, docsAed: n(r.docsAed) ?? 0,
       insured: r.insured === "Yes", insuranceAed: n(r.insuranceAed), forwarderUsd: n(r.forwarderUsd) ?? 0, note: s(r.note),
@@ -272,7 +285,7 @@ export async function buildBmbTemplate(bls: BmbBl[], imports: BmbImport[], opts:
   // ----- Export -----
   const ec = EXPORT_COLS;
   const E: Record<string, string> = {}; ec.forEach((c, i) => { E[c[1]] = colL(i + 1); });
-  const widths: Record<string, number> = { date: 12, eta: 12, customer: 15, destination: 13, pol: 13, carrier: 13, forwarder: 12, bl: 18, booking: 16, containers: 11, containerNos: 34, product: 30, bmbInvoice: 13, cargoValue: 14, budgetPerContainer: 14, carrierAed: 14, noatumAed: 13, docsAed: 12, insured: 9, forwarderUsd: 14, invoiceNos: 24, insurance: 13, budget: 14, spent: 14, saving: 14, perContainer: 14, savingAed: 14, status: 28, note: 40 };
+  const widths: Record<string, number> = { date: 12, eta: 12, etaRevised: 12, arrival: 12, transit: 10, delay: 10, whereNow: 15, customer: 15, destination: 13, pol: 13, carrier: 13, forwarder: 12, bl: 18, booking: 16, containers: 11, containerNos: 34, product: 30, bmbInvoice: 13, cargoValue: 14, budgetPerContainer: 14, carrierAed: 14, noatumAed: 13, docsAed: 12, insured: 9, forwarderUsd: 14, invoiceNos: 24, insurance: 13, budget: 14, spent: 14, saving: 14, perContainer: 14, savingAed: 14, status: 28, note: 40 };
   exp.columns = ec.map((c) => ({ width: widths[c[1]] ?? 14 }));
   exp.mergeCells(`A1:${colL(ec.length)}1`);
   exp.getCell("A1").value = "BMB export freight savings  ·  one row per BL";
@@ -297,7 +310,8 @@ export async function buildBmbTemplate(bls: BmbBl[], imports: BmbImport[], opts:
     const f = b ? blFigures(b) : null;
     const set = (key: string, value: ExcelJS.CellValue, fmt?: string) => { const c = exp.getCell(`${E[key]}${r}`); c.value = value; if (fmt) c.numFmt = fmt; };
     if (b) {
-      set("date", excelDate(b.date), "dd mmm yyyy"); set("eta", excelDate(b.eta), "dd mmm yyyy"); set("customer", b.customer); set("destination", b.destination); set("pol", b.pol);
+      set("date", excelDate(b.date), "dd mmm yyyy"); set("eta", excelDate(b.eta), "dd mmm yyyy");
+      set("etaRevised", excelDate(b.etaRevised ?? null), "dd mmm yyyy"); set("arrival", excelDate(b.arrival ?? null), "dd mmm yyyy"); set("customer", b.customer); set("destination", b.destination); set("pol", b.pol);
       set("carrier", b.carrier); set("forwarder", b.forwarder ?? "None"); set("bl", b.bl); set("booking", b.booking); set("containers", b.containers, "0");
       set("containerNos", b.containerNos.join(", ") || null); set("product", b.product); set("bmbInvoice", b.bmbInvoice); set("cargoValue", b.cargoValue, "#,##0.00");
       const usual = b.destination ? BUDGETS[b.destination.trim()] : undefined;
@@ -312,6 +326,12 @@ export async function buildBmbTemplate(bls: BmbBl[], imports: BmbImport[], opts:
     const ins = `IF(${L.insured}${r}="Yes",N(${L.cargoValue}${r})*InsuranceRate*Rate*N(${L.containers}${r}),0)`;
     const cost = `N(${L.carrierAed}${r})+N(${L.noatumAed}${r})+N(${L.forwarderUsd}${r})`;
     const blank = `${L.bl}${r}&${L.booking}${r}&${L.containerNos}${r}=""`;
+    // Transit: from the sailing date to the actual arrival, else the revised ETA, else the ETA.
+    const arr = `IF(${L.arrival}${r}<>"",${L.arrival}${r},IF(${L.etaRevised}${r}<>"",${L.etaRevised}${r},${L.eta}${r}))`;
+    const t = b ? transitOf(b) : null;
+    set("transit", { formula: `IF(OR(${L.date}${r}="",${arr}=""),"",${arr}-${L.date}${r})`, result: t?.transit ?? "" }, "0");
+    set("delay", { formula: `IF(OR(${L.eta}${r}="",${arr}=""),"",${arr}-${L.eta}${r})`, result: t?.delay ?? "" }, "0;[Red]-0");
+    set("whereNow", { formula: `IF(${L.date}${r}="","",IF(${L.arrival}${r}<>"","Arrived",IF(AND(${arr}<>"",${arr}<=TODAY()),"Arrived",IF(${L.date}${r}<=TODAY(),"At sea","Not sailed yet"))))`, result: t?.where ?? "" });
     set("insurance", { formula: `IF(${blank},"",${ins})`, result: f ? f.insurance : "" }, "#,##0.00");
     set("budget", { formula: `IF(${blank},"",N(${L.budgetPerContainer}${r})*N(${L.containers}${r}))`, result: f ? f.budget ?? 0 : "" }, "#,##0.00");
     set("spent", { formula: `IF(OR(${blank},${cost}=0),"",(N(${L.carrierAed}${r})+N(${L.noatumAed}${r})+N(${L.docsAed}${r})+N(${L.insurance}${r}))/Rate+N(${L.forwarderUsd}${r}))`, result: f?.spent ?? "" }, "#,##0.00");
@@ -336,6 +356,8 @@ export async function buildBmbTemplate(bls: BmbBl[], imports: BmbImport[], opts:
   dv(exp, E.carrier, last, list("Carriers", "Carrier")); dv(exp, E.forwarder, last, list("Forwarders", "Forwarder")); dv(exp, E.insured, last, list("YesNo", "Insured"));
   const date = (title: string): ExcelJS.DataValidation => ({ type: "date", operator: "between", allowBlank: true, formulae: [new Date(Date.UTC(2024, 0, 1)), new Date(Date.UTC(2032, 11, 31))], showErrorMessage: true, errorTitle: "Date", error: "Type a date, for example 25/07/2026", promptTitle: title, prompt: "Day / month / year", showInputMessage: true });
   dv(exp, E.date, last, date("Sailing date")); dv(exp, E.eta, last, date("ETA"));
+  dv(exp, E.etaRevised, last, { ...date("Revised ETA"), prompt: "Only when the carrier moves the arrival date" });
+  dv(exp, E.arrival, last, { ...date("Actual arrival"), prompt: "The day the container arrived (leave empty until then)" });
   const whole = (title: string, prompt: string): ExcelJS.DataValidation => ({ type: "whole", operator: "between", allowBlank: true, formulae: [1, 200], showErrorMessage: true, errorTitle: title, error: "A whole number of containers", promptTitle: title, prompt, showInputMessage: true });
   dv(exp, E.containers, last, whole("Containers", "How many containers on this BL"));
   const money = (title: string, prompt: string): ExcelJS.DataValidation => ({ type: "decimal", operator: "greaterThanOrEqual", allowBlank: true, formulae: [0], showErrorMessage: true, errorTitle: title, error: "An amount, numbers only", promptTitle: title, prompt, showInputMessage: true });
@@ -450,18 +472,18 @@ export async function buildBmbTemplate(bls: BmbBl[], imports: BmbImport[], opts:
 
   // How to update: numbered steps at the top.
   const steps: [string, string][] = [
-    ["1. Export tab", "Add one row per BL: sailing date, customer, destination, BL, how many containers and their numbers (separated by commas)."],
+    ["1. Export tab", "Add one row per BL: sailing date, ETA, customer, destination, BL, how many containers and their numbers (separated by commas)."],
+    ["Arrival dates", "Revised ETA: type it only when the carrier moves the date. Actual arrival: type it when the container lands. Transit, delay and where it is now then work themselves out."],
     ["2. Budget", "Fills itself for New York and Montreal from the Lists tab. Type a number only if this BL has another approved budget."],
     ["3. Costs", "Carrier invoices and Noatum in AED (without VAT), the documents charge, Insured Yes/No, and the forwarder (Barsan) invoice in USD. Add the invoice numbers once invoiced."],
     ["4. Import tab", "One row per shipment with a saving: pick the saving type, then type before and after in AED."],
     ["5. Upload", "On the dashboard press Update data and choose this file. Only BMB is replaced; Al Ain Food stays as it is."],
-    ["Colours", "White cells with blue text = you type. Grey cells work themselves out. Status turns green when invoiced, amber when only agreed."],
-    ["Good to know", "The dashboard checks every figure again from what you typed, so a broken formula cannot change a number. Keep the headers as they are."],
+    ["Good to know", "White cells with blue text = you type; grey cells work themselves out. The dashboard checks every figure again from what you typed, so keep the headers as they are."],
   ];
   start.getCell("B5").value = "How to update"; start.getCell("B5").font = font({ size: 12, bold: true });
   steps.forEach(([h, txt], i) => {
     const r = 6 + i;
-    const hc = start.getCell(`B${r}`); hc.value = h; hc.font = font({ bold: true, color: { argb: i < 5 ? C.orange : C.ink3 } }); hc.alignment = { vertical: "top", indent: 1 };
+    const hc = start.getCell(`B${r}`); hc.value = h; hc.font = font({ bold: true, color: { argb: i < 6 ? C.orange : C.ink3 } }); hc.alignment = { vertical: "top", indent: 1 };
     start.mergeCells(`C${r}:G${r}`); const tc = start.getCell(`C${r}`); tc.value = txt; tc.font = font({ color: { argb: C.ink } }); tc.alignment = { wrapText: true, vertical: "top" };
     start.getRow(r).height = 28;
     for (let cI = 2; cI <= 7; cI++) start.getCell(r, cI).border = { bottom: thin };

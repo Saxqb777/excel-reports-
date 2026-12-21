@@ -78,7 +78,7 @@ export type CostStatus = "Invoiced" | "Agreed rate, not invoiced yet" | "No cost
 export interface BmbRow {
   sheetRow: number; line: string; bl: string | null; containers: number; container: string | null; customer: string | null; goods: string | null;
   invoice: string | null; pol: string | null; pod: string | null; country: string | null; carrier: string | null; forwarder: string | null;
-  date: number | null; dateSource: string; budgetUsd: number | null; spentUsd: number | null; savingUsd: number | null; status: CostStatus;
+  date: number | null; dateSource: string; eta?: number | null; etaRevised?: number | null; arrival?: number | null; budgetUsd: number | null; spentUsd: number | null; savingUsd: number | null; status: CostStatus;
   notes: Omit<Fix, "row">[];
 }
 export interface BmbResult { /** The BLs as typed (for the upload template). */ blList?: import("./bmbTemplate").BmbBl[]; rows: BmbRow[]; sheetName: string; sheetSaving: number; counted: number; bls: number; containers: number; notes: string[]; byStatus: Record<CostStatus, { containers: number; saving: number }> }
@@ -175,7 +175,9 @@ export function readBmb(sheet: ParsedSheet): BmbResult {
       const invoiceNos = [...cmaNo, c.noatumNo, c.barsanNo].map((h) => text(v(lead, h))).filter((x): x is string => Boolean(x));
       const firstBl = g.map((r) => text(v(r, c.bl))).find(Boolean) ?? null;
       blList.push({
-        sheetRow: lead.row, date: toMs(v(lead, c.ets)) ?? toMs(v(lead, c.ets0)), eta: toMs(v(lead, c.eta)) ?? toMs(v(lead, c.eta0)), customer: customerName(text(v(lead, c.customer))),
+        sheetRow: lead.row, date: toMs(v(lead, c.ets)) ?? toMs(v(lead, c.ets0)), eta: toMs(v(lead, c.eta0)) ?? toMs(v(lead, c.eta)),
+        etaRevised: (() => { const cur = toMs(v(lead, c.eta)), first = toMs(v(lead, c.eta0)); return cur !== null && first !== null && cur !== first ? cur : null; })(), arrival: null,
+        customer: customerName(text(v(lead, c.customer))),
         destination: text(v(lead, c.pod)) ? titleWords(text(v(lead, c.pod))!) : null, pol: pickName(PORT, text(v(lead, c.pol))), carrier, forwarder, bl: firstBl, booking: text(v(lead, c.booking)),
         containers: n, containerNos: g.map((r) => text(v(r, c.container))).filter((x): x is string => Boolean(x)), product: text(v(lead, c.goods)), bmbInvoice: text(v(lead, c.invoice)),
         cargoValue: cargo, invoiceNos: invoiceNos.length ? [...new Set(invoiceNos)].join(", ") : null, budgetPerContainer: budget ? Math.round((budget / n) * 100) / 100 : null,
@@ -192,7 +194,8 @@ export function readBmb(sheet: ParsedSheet): BmbResult {
       out.push({
         sheetRow: r.row, line: `BMB-${r.row}`, bl, containers: n, container: text(v(r, c.container)), customer: customerName(text(v(r, c.customer))), goods: text(v(r, c.goods)),
         invoice: text(v(r, c.invoice)), pol: pickName(PORT, text(v(r, c.pol))), pod: text(v(r, c.pod)), country: pickName(COUNTRY, text(v(r, c.pod))), carrier, forwarder,
-        date: toMs(v(r, c.ets)) ?? when, dateSource, budgetUsd: budget ? budget / n : null, spentUsd: spent !== null && budget ? spent / n : spent !== null ? spent / n : null,
+        date: toMs(v(r, c.ets)) ?? when, dateSource, eta: toMs(v(lead, c.eta0)) ?? toMs(v(lead, c.eta)),
+        etaRevised: (() => { const cur = toMs(v(lead, c.eta)), first = toMs(v(lead, c.eta0)); return cur !== null && first !== null && cur !== first ? cur : null; })(), arrival: null, budgetUsd: budget ? budget / n : null, spentUsd: spent !== null && budget ? spent / n : spent !== null ? spent / n : null,
         savingUsd: saving === null ? null : saving / n, status, notes: i === 0 ? notes : [],
       });
     });

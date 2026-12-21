@@ -6,7 +6,7 @@ import type { MetricSpec } from "@/lib/engine/metrics";
 import type { Layout, Widget } from "@/lib/dashboard/types";
 import { BMB_STREAM, BMB_UNIT, SHEET_RATE, bmbOtherSheets, isBmbExportSheet, readBmb, type BmbResult } from "./bmb";
 import { ALFOAH_STREAM, ALFOAH_UNIT, alFoahRecon, isAlFoahFreightSheet, readAlFoah, type AlFoahResult } from "./alfoah";
-import { IMPORT_STREAM, blsToResult, inputAux, isBmbTemplateExport, isBmbTemplateImport, isBmbTemplateSheet, readTemplateBls, readTemplateImports, type BmbImport } from "./bmbTemplate";
+import { IMPORT_STREAM, transitOf, blsToResult, inputAux, isBmbTemplateExport, isBmbTemplateImport, isBmbTemplateSheet, readTemplateBls, readTemplateImports, type BmbImport } from "./bmbTemplate";
 
 /**
  * Savings report: a workbook with one sheet per stream of logistics savings (sea port clearance, road border clearance,
@@ -44,6 +44,18 @@ const H = {
 } as const;
 /** The business unit of the AAFB logistics team's savings report. */
 export const AAFB_UNIT = "Al Ain Food";
+/** BMB dates for the transit page: the latest arrival (actual, else revised ETA, else ETA) goes in Revised ETA, as Al Foah's does. */
+function bmbTransitCells(b: BmbResult["rows"][number]): Record<string, RawCell> {
+  const t = transitOf({ date: b.date, eta: b.eta ?? null, etaRevised: b.etaRevised ?? null, arrival: b.arrival ?? null });
+  const d = (v: number | null) => (v === null ? null : new Date(v).toISOString());
+  const planned = b.date !== null && b.eta != null ? Math.round((b.eta - b.date) / 86400000) : null;
+  return {
+    [H.ets]: d(b.date), [H.eta]: d(b.eta ?? null), [H.etaRevised]: d(t.arrive), [H.pod]: b.pod ? titleCase(b.pod.trim()) : null,
+    [H.transit]: t.transit !== null && t.transit >= 0 ? t.transit : null, [H.planned]: planned !== null && planned >= 0 ? planned : null, [H.delay]: t.delay,
+    [H.late]: t.delay === null ? null : t.delay > 0 ? 1 : 0, [H.onTime]: t.delay === null ? null : t.delay > 0 ? 0 : 1,
+    [H.shipStatus]: b.arrival != null ? "Arrived" : null,
+  };
+}
 const WHERE_NOW = ["Not sailed yet", "At sea", "Arrived"] as const;
 export const UNIT_ORDER = [AAFB_UNIT, BMB_UNIT, ALFOAH_UNIT];
 const HEADERS: string[] = Object.values(H);
@@ -394,6 +406,7 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
       [H.units]: 1, [H.exclude]: null, [H.notes]: b.notes.length ? JSON.stringify(b.notes) : null,
       [H.status]: b.status, [H.budgetUsd]: b.budgetUsd === null ? null : Math.round(b.budgetUsd * 100) / 100, [H.spentUsd]: b.spentUsd === null ? null : Math.round(b.spentUsd * 100) / 100,
       [H.savingsUsd]: b.savingUsd === null ? null : Math.round(b.savingUsd * 100) / 100, [H.blContainers]: b.containers,
+      ...bmbTransitCells(b),
     };
     rows.push({ row: ++n, cells });
   }
@@ -677,7 +690,7 @@ const SPEC: Record<string, Spec> = {
   [H.eta]: { id: "eta", type: "date", role: "date", format: "date" },
   [H.etaRevised]: { id: "eta_revised", type: "date", role: "date", format: "date" },
   [H.delay]: { id: "delay_days", type: "number", role: "measure", format: "integer", aggregate: "max", noAnomalies: true },
-  [H.shipStatus]: { id: "ship_status", type: "string", role: "dimension", order: ["Planned", "At origin port", "In transit", "Delivered", "Returned"] },
+  [H.shipStatus]: { id: "ship_status", type: "string", role: "dimension", order: ["Planned", "At origin port", "In transit", "Delivered", "Arrived", "Returned"] },
   [H.costCarrier]: { id: "cost_carrier", label: "Carrier cost (AED)", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true },
   [H.costTransport]: { id: "cost_transport", label: "Transport cost (AED)", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true },
   [H.costClearance]: { id: "cost_clearance", label: "Clearance cost (AED)", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true },
@@ -710,13 +723,13 @@ export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaM
   fields.push({ id: "days_to_sail", label: "Days to sailing", source: null, type: "number", role: "measure", format: "integer", hidden: true, noAnomalies: true, derived: { kind: "daysUntil", from: "ets" } });
   fields.push({ id: "days_to_arrive", label: "Days to arrival", source: null, type: "number", role: "measure", format: "integer", hidden: true, noAnomalies: true, derived: { kind: "daysUntil", from: "eta_revised" } });
   fields.push({ id: "where_now", label: "Where it is now (by dates)", source: null, type: "string", role: "dimension", order: [...WHERE_NOW], derived: { kind: "case", cases: [
-    { when: { field: "stream", op: "neq", value: STREAMS.alfoah }, value: null as unknown as string },
+    { when: { field: "stream", op: "nin", value: [STREAMS.alfoah, STREAMS.bmb] }, value: null as unknown as string },
     { when: { field: "days_to_arrive", op: "lte", value: 0 }, value: "Arrived" },
     { when: { field: "days_to_sail", op: "lte", value: 0 }, value: "At sea" },
     { when: { field: "ets", op: "notNull" }, value: "Not sailed yet" },
   ], fallback: null } });
   // Al Foah words for the shared columns, so its shipment tables read "Containers", "Margin", "Shipping line", "Customer".
-  const alf = (from: string) => ({ kind: "case" as const, cases: [{ when: { field: "stream", op: "eq" as const, value: STREAMS.alfoah }, from }], fallback: null });
+  const alf = (from: string) => ({ kind: "case" as const, cases: [{ when: { field: "stream", op: "in" as const, value: [STREAMS.alfoah, STREAMS.bmb] }, from }], fallback: null });
   fields.push({ id: "containers", label: "Containers", source: null, type: "number", role: "measure", format: "integer", aggregate: "sum", hidden: true, noAnomalies: true, derived: alf("units") });
   fields.push({ id: "margin_aed", label: "Margin (AED)", source: null, type: "number", role: "measure", format: "currency", currency: CURRENCY, aggregate: "sum", hidden: true, noAnomalies: true, derived: alf("savings") });
   fields.push({ id: "carrier", label: "Shipping line", source: null, type: "string", role: "dimension", hidden: true, derived: alf("cur_agent") });
@@ -724,9 +737,11 @@ export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaM
   fields.push({ id: "delay_avg", label: "Average delay (days)", source: null, type: "number", role: "measure", format: "decimal", aggregate: "avg", hidden: true, noAnomalies: true, derived: alf("delay_days") });
   fields.push({ id: "delay_max", label: "Longest delay (days)", source: null, type: "number", role: "measure", format: "integer", aggregate: "max", hidden: true, noAnomalies: true, derived: alf("delay_days") });
   // The typed status says less than the dates do (Planned or In transit for a container whose arrival date has passed).
+  fields.push({ id: "saving_per", label: "Saving per container (AED)", source: null, type: "number", role: "measure", format: "currency", currency: CURRENCY, aggregate: "avg", hidden: true, noAnomalies: true, derived: { kind: "case", cases: [{ when: { field: "stream", op: "eq", value: STREAMS.bmb }, from: "savings" }], fallback: null } });
   fields.push({ id: "status_behind", label: "Typed status behind the dates", source: null, type: "string", role: "dimension", derived: { kind: "case", cases: [
-    { when: { and: [{ field: "where_now", op: "eq", value: "Arrived" }, { or: [{ field: "ship_status", op: "in", value: ["Planned", "At origin port", "In transit"] }, { field: "ship_status", op: "isNull" }] }] }, value: "Arrived by its dates, status not updated" },
-    { when: { and: [{ field: "where_now", op: "eq", value: "At sea" }, { or: [{ field: "ship_status", op: "in", value: ["Planned", "At origin port"] }, { field: "ship_status", op: "isNull" }] }] }, value: "Sailed by its dates, status not updated" },
+    { when: { and: [{ field: "stream", op: "eq", value: STREAMS.bmb }, { field: "where_now", op: "eq", value: "Arrived" }, { field: "ship_status", op: "isNull" }] }, value: "Past its ETA, actual arrival not typed" },
+    { when: { and: [{ field: "stream", op: "eq", value: STREAMS.alfoah }, { field: "where_now", op: "eq", value: "Arrived" }, { or: [{ field: "ship_status", op: "in", value: ["Planned", "At origin port", "In transit"] }, { field: "ship_status", op: "isNull" }] }] }, value: "Arrived by its dates, status not updated" },
+    { when: { and: [{ field: "stream", op: "eq", value: STREAMS.alfoah }, { field: "where_now", op: "eq", value: "At sea" }, { or: [{ field: "ship_status", op: "in", value: ["Planned", "At origin port"] }, { field: "ship_status", op: "isNull" }] }] }, value: "Sailed by its dates, status not updated" },
   ], fallback: null } });
   return { ...inferred, sheet: SAVINGS_SHEET, fields, idField: "line", primaryDate: "date", excludeField: "exclude_reason", noteField: "notes" };
 }
@@ -953,6 +968,32 @@ export function savingsLayout(): Layout {
     { i: "ash_sales", x: 0, y: 89, w: 12, h: 8 },
     { i: "ash_behind", x: 0, y: 97, w: 12, h: 12 },
   ]), unit: ALFOAH_UNIT };
+  // BMB shipments & transit: the same reading as Al Foah's, on BMB's export containers.
+  const BS = BMBX;
+  const B_ARR = and(BMBX, { field: "where_now", op: "eq", value: "Arrived" });
+  const B_SEA = and(BMBX, { field: "where_now", op: "eq", value: "At sea" });
+  const bDays = (field: string, filter?: FilterExpr): MetricSpec => ({ agg: "avg", field, format: "decimal", decimals: 1, ...(filter ? { filter } : {}) });
+  const bConts = (filter?: FilterExpr): MetricSpec => ({ agg: "sum", field: "containers", format: "integer", ...(filter ? { filter } : {}) });
+  const bCols = ["containers", "transit_days", "planned_days", "late", "on_time", "delay_avg", "delay_max", "saving_per"];
+  const bmbShip = { ...page("bmb_ship", "Shipments & transit", [
+    { id: "bsh_tt", type: "kpi", title: "Average transit", metric: bDays("transit_days", B_ARR), good: "none", secondary: { metric: bDays("transit_days", BS), label: "days incl. still at sea" } },
+    { id: "bsh_ontime", type: "kpi", title: "Arrived on time", metric: { agg: "avg", field: "on_time", format: "percent", filter: BS }, good: "up", secondary: { metric: { agg: "sum", field: "late", format: "integer", filter: BS }, label: "containers later than the first ETA" } },
+    { id: "bsh_sea", type: "kpi", title: "At sea now", metric: bConts(B_SEA), good: "none", onClick: { field: "where_now", op: "eq", value: "At sea" }, secondary: { metric: { agg: "distinct", field: "reference", format: "integer", filter: B_SEA }, label: "BLs" } },
+    { id: "bsh_next", type: "kpi", title: "Next arrival in", metric: { agg: "min", field: "days_to_arrive", format: "days", filter: B_SEA }, good: "none", secondary: { metric: bConts(and(BMBX, { field: "where_now", op: "eq", value: "Not sailed yet" })), label: "containers not sailed yet" } },
+    { id: "bsh_month", type: "bar", title: "Containers by sailing month", subtitle: "Where each month's containers are now", dimension: "month_label", stackBy: "where_now", metric: bConts(BS), filter: BS, sort: "date", colorBy: "status", orientation: "vertical" },
+    { id: "bsh_where", type: "rings", title: "Where they are now", subtitle: "By their dates", dimension: "where_now", metric: bConts(BS), filter: BS, topN: 6, colors: { "Arrived": "var(--pos)", "At sea": "var(--c3)", "Not sailed yet": "var(--c5)" } },
+    { type: "table", id: "bsh_dest", title: "Transit time by destination", subtitle: "Days from sailing to the actual arrival, else the latest ETA", filter: BS, groupBy: "pod", columns: ["pod", ...bCols], sort: { field: "containers", dir: "desc" }, rowLabel: "destinations", pageSize: 10 },
+    { type: "table", id: "bsh_line", title: "Transit time by carrier", subtitle: "Volume, transit, delay against the first ETA (from the revised ETA and actual arrival he types) and saving per container", filter: BS, groupBy: "carrier", columns: ["carrier", ...bCols], sort: { field: "containers", dir: "desc" }, rowLabel: "carriers", pageSize: 10 },
+    { type: "table", id: "bsh_at_sea", title: "Containers at sea", subtitle: "Sailed, not arrived yet, next arrival first", filter: B_SEA, columns: ["unit_ref", "reference", "customer", "pod", "carrier", "ets", "eta", "eta_revised", "transit_days"], sort: { field: "eta_revised", dir: "asc" }, pageSize: 15, search: true },
+    { type: "table", id: "bsh_check", title: "Status to check", subtitle: "Past the ETA, but no actual arrival typed in the template yet", filter: and(BMBX, { field: "status_behind", op: "notNull" }), columns: ["unit_ref", "reference", "customer", "pod", "carrier", "ets", "eta_revised", "status_behind"], sort: { field: "eta_revised", dir: "asc" }, pageSize: 15, search: true },
+  ], [
+    { i: "bsh_tt", x: 0, y: 0, w: 3, h: 3 }, { i: "bsh_ontime", x: 3, y: 0, w: 3, h: 3 }, { i: "bsh_sea", x: 6, y: 0, w: 3, h: 3 }, { i: "bsh_next", x: 9, y: 0, w: 3, h: 3 },
+    { i: "bsh_month", x: 0, y: 3, w: 8, h: 8 }, { i: "bsh_where", x: 8, y: 3, w: 4, h: 8 },
+    { i: "bsh_dest", x: 0, y: 11, w: 12, h: 4 },
+    { i: "bsh_line", x: 0, y: 15, w: 12, h: 5 },
+    { i: "bsh_at_sea", x: 0, y: 20, w: 12, h: 10 },
+    { i: "bsh_check", x: 0, y: 30, w: 12, h: 11 },
+  ]), unit: BMB_UNIT };
   const tie = page("tie", "Reconciliation", [
     { id: "recon", type: "auxTable", title: "Every sheet against the dashboard", subtitle: "What each sheet holds, what its own summary says, and what is counted here", sheet: "reconciliation", columns: ["unit", "sheet", "rows", "sheet_savings", "summary", "duplicates", "counted_savings", "note"], rowLabel: "sheets", pageSize: 20 },
     { id: "fees_all", type: "auxTable", title: "Fee lines, before and after", subtitle: "Every fee charged, by stream (AED); the difference can exceed the stated savings where a sheet leaves a fee out of its savings", sheet: "fee_lines", rowLabel: "fee lines", pageSize: 30 },
@@ -982,7 +1023,7 @@ export function savingsLayout(): Layout {
       { kind: "select", field: "country", label: "Country" },
       { kind: "search", field: "reference", label: "Search" },
     ],
-    pages: [overview, { ...road, unit: AAFB_UNIT }, { ...sea, unit: AAFB_UNIT }, { ...other, unit: AAFB_UNIT }, bmb, bmbImport, alfoah, ship, tie, register, quality],
+    pages: [overview, { ...road, unit: AAFB_UNIT }, { ...sea, unit: AAFB_UNIT }, { ...other, unit: AAFB_UNIT }, bmb, bmbImport, bmbShip, alfoah, ship, tie, register, quality],
     switcher: { field: "team", label: "Business unit", all: "Group", allColor: "#4f46e5", options: [{ value: AAFB_UNIT, color: "#12965e" }, { value: BMB_UNIT, color: "#e2701d" }, { value: ALFOAH_UNIT, color: "#7c5cff" }] },
   } as Layout;
 }
