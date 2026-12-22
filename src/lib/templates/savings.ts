@@ -16,7 +16,7 @@ import { IMPORT_STREAM, transitOf, blsToResult, inputAux, isBmbTemplateExport, i
  * The sheets have different columns, so the template merges them into one table, "Savings lines", before the usual
  * pipeline runs (prepareSavingsWorkbook). Columns are recognised by their headers, not by sheet name or position, so a
  * renamed or added stream sheet is picked up. While merging it:
- * - leaves out rows of the earlier log whose BL or invoice number is already on another sheet (the same truck counted
+ * - counts nothing from the earlier log (another person's record): it leaves out rows of the earlier log whose BL or invoice number is already on another sheet (the same truck counted
  *   twice), with the reason on the Data quality page;
  * - corrects dates whose day and month were swapped, using the sheet's own Month column as the truth;
  * - normalises agent, port and country names and states the change behind each saving.
@@ -249,7 +249,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 
 // ---------- merge ----------
 
-interface SheetResult { map: SheetMap; rows: number; sheetSavings: number; counted: number; countedSavings: number; dupRows: number; dupSavings: number; dupOn: Map<string, number>; mismatchRows: number; mismatchSum: number; dateFixes: number; lateRows: number; lateMax: number | null; zeroRows: number }
+interface SheetResult { map: SheetMap; rows: number; sheetSavings: number; counted: number; countedSavings: number; dupRows: number; dupSavings: number; dupOn: Map<string, number>; mismatchRows: number; mismatchSum: number; dateFixes: number; lateRows: number; lateMax: number | null; zeroRows: number; leftOut: number; leftOutSavings: number }
 interface MergeInfo { results: SheetResult[]; fees: Map<string, Map<string, { old: number; new: number; lines: number }>>; summary: { title: string; total: number }[]; bmb: BmbResult | null; others: Record<string, ColumnValue>[]; imports: BmbImport[]; template: boolean; alfoah: AlFoahResult | null; freight: AafbFreight | null }
 const merged = new WeakMap<ParsedSheet, MergeInfo>();
 
@@ -301,7 +301,7 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
   const fees: MergeInfo["fees"] = new Map();
   let n = 0;
   for (const m of maps) {
-    const res: SheetResult = { map: m, rows: 0, sheetSavings: 0, counted: 0, countedSavings: 0, dupRows: 0, dupSavings: 0, dupOn: new Map(), mismatchRows: 0, mismatchSum: 0, dateFixes: 0, lateRows: 0, lateMax: null, zeroRows: 0 };
+    const res: SheetResult = { map: m, rows: 0, sheetSavings: 0, counted: 0, countedSavings: 0, dupRows: 0, dupSavings: 0, dupOn: new Map(), mismatchRows: 0, mismatchSum: 0, dateFixes: 0, lateRows: 0, lateMax: null, zeroRows: 0, leftOut: 0, leftOutSavings: 0 };
     const dates = fixDates(m);
     m.sheet.rows.forEach((r, ri) => {
       const c = (h?: string): RawCell => (h ? r.cells[h] ?? null : null);
@@ -350,7 +350,12 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
           if (on) { exclude = `Already counted on ${on} (same reference ${text(c(h)) ?? k})`; break; }
         }
       }
-      if (exclude) {
+      // The rest of the earlier log is another person's record, not part of the savings sheet: listed, never counted.
+      const oldLog = m.kind === "log" && !exclude;
+      if (oldLog) {
+        exclude = "Earlier log, not part of the current savings report; not counted";
+        res.leftOut++; res.leftOutSavings += savings;
+      } else if (exclude) {
         res.dupRows++; res.dupSavings += savings;
         const sheetName = exclude.replace(/^Already counted on (.+?) row .*/, "$1");
         res.dupOn.set(sheetName, (res.dupOn.get(sheetName) ?? 0) + 1);
@@ -605,6 +610,7 @@ export function savingsAux(wb: ParsedWorkbook): Record<string, AuxSheet> {
     if (summary !== null && Math.abs(summary - r.sheetSavings) > 0.5) notes.push(summary < r.sheetSavings ? `The SUMMARY pivot shows ${fmt(summary)}: it was not refreshed after ${fmt(r.sheetSavings - summary)} AED of rows were added.` : `The SUMMARY pivot shows ${fmt(summary)}, ${fmt(summary - r.sheetSavings)} AED more than the sheet now holds.`);
     if (summary === null && info.summary.length) notes.push("Its SUMMARY pivot no longer shows a savings total, so there is nothing to compare it with.");
     if (r.dupRows) notes.push(`${fmt(r.dupRows)} rows repeat trucks or containers already on ${[...r.dupOn.entries()].map(([s, k]) => `${s} (${fmt(k)})`).join(" and ")}; left out so nothing is counted twice.`);
+    if (r.leftOut) notes.push(`The other ${fmt(r.leftOut)} rows (${fmt(r.leftOutSavings)} AED) are not part of the current savings report and are not counted.`);
     if (r.mismatchRows) notes.push(`On ${fmt(r.mismatchRows)} rows the stated saving is ${fmt(Math.abs(r.mismatchSum))} AED ${r.mismatchSum > 0 ? "lower" : "higher"} in total than old minus new fees; the stated savings are used.`);
     if (r.lateRows) notes.push(`${fmt(r.lateRows)} rows are dated in a later month than their Month column (latest ${new Date(r.lateMax!).toISOString().slice(0, 10).split("-").reverse().join("/")}); they are counted in the month the Month column gives.`);
     if (r.zeroRows) notes.push(`${fmt(r.zeroRows)} rows show no saving (the same fee before and after); they stay in the counts.`);
@@ -656,7 +662,7 @@ export function savingsAux(wb: ParsedWorkbook): Record<string, AuxSheet> {
     { id: "cut", label: "Cut", type: "number", format: "percent" }, int("lines", "Lines"),
   ];
   const countedOf = (k: Kind) => info.results.filter((r) => r.map.kind === k).reduce((a, r) => a + r.countedSavings, 0);
-  const match = info.freight ? claimMatch(info.freight, { sea: countedOf("sea"), spare: countedOf("spare"), road: countedOf("road"), log: countedOf("log") }, AAFB_UNIT) : null;
+  const match = info.freight ? claimMatch(info.freight, { sea: countedOf("sea"), spare: countedOf("spare"), road: countedOf("road") }, AAFB_UNIT) : null;
   return {
     ...(match ? { savings_sheet: { id: "savings_sheet", label: "The savings sheet against the dashboard", columns: [
       { id: "line", label: "Line on the savings sheet", type: "string" }, int("original", "Original"), int("paid", "Net paid"), int("claimed", "Savings sheet"),
@@ -674,7 +680,7 @@ export function savingsAux(wb: ParsedWorkbook): Record<string, AuxSheet> {
     },
     fee_lines: { id: "fee_lines", label: "Fee lines before and after", columns: feeColumns, rows: feeRows() },
     fee_lines_sea: { id: "fee_lines_sea", label: "Sea fee lines", columns: feeColumns.filter((c) => c.id !== "stream"), rows: feeRows([STREAMS.sea]) },
-    fee_lines_other: { id: "fee_lines_other", label: "Spare parts and in-house fee lines", columns: feeColumns, rows: feeRows([STREAMS.spare, STREAMS.inhouse]) },
+    fee_lines_other: { id: "fee_lines_other", label: "Spare parts fee lines", columns: feeColumns, rows: feeRows([STREAMS.spare]) },
   };
 }
 
@@ -799,7 +805,6 @@ export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaM
 
 const ROAD: FilterExpr = { field: "stream", op: "eq", value: STREAMS.road };
 const SEA: FilterExpr = { field: "stream", op: "eq", value: STREAMS.sea };
-const OTHER: FilterExpr = { field: "stream", op: "in", value: [STREAMS.spare, STREAMS.inhouse] };
 const sav = (filter?: FilterExpr): MetricSpec => ({ agg: "sum", field: "savings", format: "currency", currency: CURRENCY, decimals: 2, ...(filter ? { filter } : {}) });
 const fee = (field: "old_fee" | "new_fee", filter?: FilterExpr): MetricSpec => ({ agg: "sum", field, format: "currency", currency: CURRENCY, decimals: 2, ...(filter ? { filter } : {}) });
 const avg = (field: string, filter?: FilterExpr): MetricSpec => ({ agg: "avg", field, format: "currency", currency: CURRENCY, ...(filter ? { filter } : {}) });
@@ -818,7 +823,6 @@ export function savingsLayout(): Layout {
   const regCols = (extra: string[]) => ["line", "date", ...extra, "old_fee", "new_fee", "savings"];
   const SPARE: FilterExpr = { field: "stream", op: "eq", value: STREAMS.spare };
   const BMBX: FilterExpr = { field: "stream", op: "eq", value: STREAMS.bmb };
-  const INHOUSE: FilterExpr = { field: "stream", op: "eq", value: STREAMS.inhouse };
   const LATEST: FilterExpr = { field: "latest", op: "eq", value: "Latest month" };
   const IMPORT: FilterExpr = { field: "direction", op: "eq", value: "Import" };
   const EXPORT: FilterExpr = { field: "direction", op: "in", value: ["Export", "Re-export"] };
@@ -851,7 +855,6 @@ export function savingsLayout(): Layout {
       { label: "Road border clearance", metric: sav(ROAD), ring: cut(ROAD), ringLabel: "cost cut", caption: { metric: units(ROAD), label: "trucks" }, onClick: ROAD, color: "var(--c1)" },
       { label: "Sea port clearance", metric: sav(SEA), ring: cut(SEA), ringLabel: "cost cut", caption: { metric: cnt(SEA), label: "containers" }, onClick: SEA, color: "var(--c3)" },
       { label: "Spare parts clearance", metric: sav(SPARE), ring: cut(SPARE), ringLabel: "cost cut", caption: { metric: cnt(SPARE), label: "shipments" }, onClick: SPARE, color: "var(--c5)" },
-      { label: "In-house customs work", metric: sav(INHOUSE), ring: cut(INHOUSE), ringLabel: "cost cut", caption: { metric: cnt(INHOUSE), label: "jobs" }, onClick: INHOUSE, color: "var(--c6)" },
       { label: "BMB export freight", metric: sav(BMBX), ring: cut(BMBX), ringLabel: "under budget", caption: { metric: cnt(BMBX), label: "containers" }, onClick: BMBX, color: "var(--c2)" },
       { label: "BMB import savings", metric: sav(BMBI), ring: cut(BMBI), ringLabel: "cost cut", caption: { metric: cnt(BMBI), label: "shipments" }, onClick: BMBI, color: "var(--c4)" },
       { label: "Al Foah export freight", metric: sav(ALF), ring: cut(ALF), ringLabel: "of the sales price kept", caption: { metric: cnt(ALF), label: "containers" }, onClick: ALF, color: "#7c5cff" },
@@ -865,7 +868,7 @@ export function savingsLayout(): Layout {
     { i: "kpi_latest", x: 0, y: 10, w: 3, h: 3 }, { i: "kpi_before", x: 3, y: 10, w: 3, h: 3 }, { i: "kpi_avg", x: 6, y: 10, w: 3, h: 3 }, { i: "kpi_units", x: 9, y: 10, w: 3, h: 3 },
     { i: "streams", x: 0, y: 13, w: 12, h: 6 },
     { i: "before_after", x: 0, y: 19, w: 7, h: 8 }, { i: "by_stream", x: 7, y: 19, w: 5, h: 8 },
-    { i: "initiatives", x: 0, y: 27, w: 12, h: 13 },
+    { i: "initiatives", x: 0, y: 27, w: 12, h: 10 },
   ]);
 
   const bmb = { ...page("bmb", "Export freight", [
@@ -971,18 +974,17 @@ export function savingsLayout(): Layout {
     { i: "sea_lines", x: 0, y: 26, w: 12, h: 13 },
   ]);
 
-  const other = page("other", "Spares & in-house", [
-    { id: "oth_hero", type: "hero", title: "Spare parts and in-house work", metric: sav(OTHER), caption: "AED saved", aside: { metric: cnt(OTHER), label: "jobs" }, progress: { metric: cut(OTHER), label: "of the old fees cut" }, trend: { dateField: "month", unit: "month" },
-      tiles: [{ label: "Spare parts", metric: sav(SPARE), onClick: SPARE }, { label: "In-house", metric: sav(INHOUSE), onClick: INHOUSE }, { label: "Per job", metric: avg("savings", OTHER) }] },
-    { id: "oth_month", type: "bar", title: "Savings by month", subtitle: "AED by stream", dimension: "month_label", metric: sav(OTHER), filter: OTHER, stackBy: "stream", sort: "date", colorBy: "categorical", orientation: "vertical" },
-    { id: "oth_initiative", type: "bar", title: "What changed", subtitle: "AED by initiative", dimension: "initiative", metric: sav(OTHER), filter: OTHER, colorBy: "single", orientation: "horizontal", topN: 10 },
-    { id: "oth_fees", type: "auxTable", title: "Fee lines, before and after", subtitle: "Per fee charged (AED)", sheet: "fee_lines_other", sort: { field: "difference", dir: "desc" }, rowLabel: "fee lines", pageSize: 20 },
-    { type: "table", id: "oth_lines", title: "Jobs", subtitle: "Every spare parts shipment and in-house job counted", columns: regCols(["stream", "initiative", "port", "route", "reference", "agent_change", "description"]), filter: OTHER, sort: { field: "date", dir: "desc" }, search: true, pageSize: 25 },
+  const other = page("other", "Spare parts", [
+    { id: "oth_hero", type: "hero", title: "Spare parts clearance", metric: sav(SPARE), caption: "AED saved, Al Sahal at new rates", aside: { metric: cnt(SPARE), label: "shipments" }, progress: { metric: cut(SPARE), label: "of the old fees cut" }, trend: { dateField: "month", unit: "month" },
+      tiles: [{ label: "Fees before", metric: fee("old_fee", SPARE) }, { label: "Fees now", metric: fee("new_fee", SPARE) }, { label: "Per shipment", metric: avg("savings", SPARE) }] },
+    { id: "oth_month", type: "bar", title: "Savings by month", subtitle: "AED", dimension: "month_label", metric: sav(SPARE), filter: SPARE, sort: "date", colorBy: "single", orientation: "vertical" },
+    { id: "oth_port", type: "bar", title: "Ports", subtitle: "AED by port", dimension: "port", metric: sav(SPARE), filter: SPARE, colorBy: "single", orientation: "horizontal", topN: 10 },
+    { id: "oth_fees", type: "auxTable", title: "Fee lines, before and after", subtitle: "Per fee charged (AED)", sheet: "fee_lines_other", columns: ["component", "before", "after", "difference", "cut", "lines"], sort: { field: "difference", dir: "desc" }, rowLabel: "fee lines", pageSize: 20 },
+    { type: "table", id: "oth_lines", title: "Shipments", subtitle: "AED, every spare parts shipment counted", bare: true, wrap: ["route"], labels: { port: "Port", route: "Route", old_fee: "Old fee", new_fee: "New fee", savings: "Saved" }, columns: regCols(["port", "route", "reference"]), filter: SPARE, sort: { field: "date", dir: "desc" }, search: true, pageSize: 35 },
   ], [
     { i: "oth_hero", x: 0, y: 0, w: 5, h: 8 }, { i: "oth_month", x: 5, y: 0, w: 7, h: 8 },
-    { i: "oth_initiative", x: 0, y: 8, w: 12, h: 8 },
-    { i: "oth_fees", x: 0, y: 16, w: 12, h: 7 },
-    { i: "oth_lines", x: 0, y: 23, w: 12, h: 13 },
+    { i: "oth_port", x: 0, y: 8, w: 5, h: 6 }, { i: "oth_fees", x: 5, y: 8, w: 7, h: 6 },
+    { i: "oth_lines", x: 0, y: 14, w: 12, h: 14 },
   ]);
 
   const SHIP = ALF;

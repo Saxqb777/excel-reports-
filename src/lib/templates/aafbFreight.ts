@@ -186,7 +186,7 @@ export function readAafbFreight(wb: ParsedWorkbook): AafbFreight | null {
 }
 
 /** The savings sheet line by line against what the dashboard counts. `clearance` gives the counted total behind a clearance line. */
-export function claimMatch(f: AafbFreight, clearance: { sea: number; spare: number; road: number; log: number }, unit: string): Record<string, ColumnValue>[] {
+export function claimMatch(f: AafbFreight, clearance: { sea: number; spare: number; road: number }, unit: string): Record<string, ColumnValue>[] {
   const out: Record<string, ColumnValue>[] = [];
   let sheetSum = 0, dash = 0;
   const add = (line: string, original: number | null, paid: number | null, claimed: number | null, counted: number, note: string) => {
@@ -201,7 +201,6 @@ export function claimMatch(f: AafbFreight, clearance: { sea: number; spare: numb
     const diff = counted - l.claim.saving;
     add(tidyName(l.claim.name), null, null, l.claim.saving, counted, Math.abs(diff) < 0.5 ? `Same as the ${tab} sheet.` : `The savings sheet still carries an older total; the ${tab} sheet itself adds up to ${fmt(counted)}.`);
   }
-  if (clearance.log) add("Earlier log (January to May)", null, null, null, clearance.log, "Rows of the earlier log that are not on any other sheet; on the dashboard since the first version.");
   out.push({ unit, line: "Total", original: null, paid: null, claimed: r2(f.total ?? sheetSum), counted: r2(dash), diff: r2(dash - (f.total ?? sheetSum)), match: Math.abs(dash - (f.total ?? sheetSum)) < 0.5 ? "Matches" : "Explained above", note: "" });
   return out;
 }
