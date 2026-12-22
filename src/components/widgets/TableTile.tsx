@@ -1,6 +1,6 @@
 "use client";
-import { useMemo, useState } from "react";
-import type { TableWidget } from "@/lib/dashboard/types";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import type { RowNote, TableWidget } from "@/lib/dashboard/types";
 import type { ColumnValue, Field, FilterExpr, Snapshot } from "@/lib/schema/types";
 import { rowMatches } from "@/lib/engine/filters";
 import { formatValue } from "@/lib/engine/format";
@@ -9,6 +9,7 @@ import { statusTone, toneVar } from "@/lib/ui/colors";
 import { useSize } from "@/components/charts/useSize";
 import { Tile } from "./Tile";
 import { Empty } from "./BarTile";
+import { RowNotePanel } from "./RowNotePanel";
 
 /** Below this width the table turns into stacked cards: one row per record, readable on a phone without sideways scrolling. */
 const CARD_MAX = 560;
@@ -103,7 +104,7 @@ function buildView(snapshot: Snapshot, mask: Uint8Array, filter: FilterExpr | un
 }
 
 export function TableTile({ w, newIds, changedIds, comparedTo }: { w: TableWidget; newIds?: string[]; changedIds?: string[]; comparedTo?: number | null }) {
-  const { snapshot, maskFor, fields, dispatch, isSelected, state } = useDashboard();
+  const { snapshot, maskFor, fields, dispatch, isSelected, state, print } = useDashboard();
   const idField = snapshot.fields.find((f) => f.role === "id");
   const newSet = useMemo(() => new Set(newIds ?? []), [newIds]);
   const changedSet = useMemo(() => new Set(changedIds ?? []), [changedIds]);
@@ -114,6 +115,10 @@ export function TableTile({ w, newIds, changedIds, comparedTo }: { w: TableWidge
   const [page, setPage] = useState(0);
   const [q, setQ] = useState("");
   const [expanded, setExpanded] = useState<number | null>(null);
+  const [openNote, setOpenNote] = useState<string | null>(null);
+  // Clicking the figure this table explains (containers at a loss) brings the table into view with its reason open.
+  const calledBy = w.notes?.length ? state.selections.find((s) => w.openFrom?.includes(s.widgetId)) : undefined;
+  const called = calledBy ? `${calledBy.widgetId}|${calledBy.values.join()}` : null;
   const [wrapRef, size] = useSize<HTMLDivElement>();
   const cards = size.width > 0 && size.width < CARD_MAX;
   const cols = w.columns.map((id) => fields.get(id)).filter((f): f is Field => Boolean(f)).map((f) => (w.labels?.[f.id] || (w.bare && f.format === "currency") ? { ...f, label: w.labels?.[f.id] ?? f.label, ...(w.bare && f.format === "currency" ? { format: "integer" as const } : {}) } : f));
@@ -148,6 +153,28 @@ export function TableTile({ w, newIds, changedIds, comparedTo }: { w: TableWidge
     if (c.role === "text" || (typeof v === "string" && v.includes(", "))) return <span className={expanded === i ? "" : "truncate-2 block"} title={v === null ? undefined : text}>{v === null ? <span className="text-ink-4">·</span> : text}</span>;
     return v === null ? <span className="text-ink-4">·</span> : text;
   };
+  const noteOf = (i: number) => w.notes?.find((n) => String(view.columns[n.field]?.[i] ?? "") === n.value);
+  const noteShown = (n: RowNote | undefined) => Boolean(n && (print || openNote === n.value));
+  const clickRow = (i: number) => {
+    const n = noteOf(i);
+    if (n) setOpenNote((x) => (x === n.value ? null : n.value));
+    setExpanded((x) => (x === i ? null : i));
+  };
+  const notePill = (n: RowNote | undefined) => n && !print && (
+    <button type="button" aria-expanded={noteShown(n)} className="inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-neg px-2 text-[12px] font-semibold leading-[18px] text-neg">
+      {noteShown(n) ? "Hide reason" : "See reason"}
+    </button>
+  );
+  const notePanel = (n: RowNote, i: number) => (
+    <RowNotePanel note={n} facts={(n.facts ?? []).map((id) => cols.find((c) => c.id === id) ?? fields.get(id)).filter((f): f is Field => Boolean(f)).map((f) => { const v = val(f, i); return { label: f.label, value: formatValue(v, f), tone: typeof v === "number" && v < 0 ? "neg" as const : undefined }; })} />
+  );
+  useEffect(() => {
+    if (!called) return;
+    setOpenNote(w.notes?.[0]?.value ?? null);
+    setPage(0);
+    setSort(w.sort ?? null);
+    wrapRef.current?.closest(".tile")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [called]); // eslint-disable-line react-hooks/exhaustive-deps
   const rowLabel = w.rowLabel ?? "rows";
 
   return (
@@ -166,15 +193,16 @@ export function TableTile({ w, newIds, changedIds, comparedTo }: { w: TableWidge
           <div className="min-h-0 flex-1 overflow-auto">
             {pageRows.map((i) => {
               const isNew = view.isNew(i), isChanged = view.isChanged(i);
+              const note = noteOf(i);
               const idCol = cols.find((c) => c.role === "id") ?? (w.groupBy ? cols.find((c) => c.id === w.groupBy) : undefined);
               const textCols = cols.filter((c) => c.role === "text");
               const statusCol = cols.find((c) => c.id === w.statusField);
               const emphCol = cols.find((c) => c.id === w.emphasisField);
               const rest = cols.filter((c) => c !== idCol && c !== statusCol && c !== emphCol && c.role !== "text");
               return (
-                <div key={i} className={`border-b border-line px-3.5 py-2.5 ${isNew || isChanged ? "bg-[color-mix(in_oklab,var(--accent)_6%,transparent)]" : ""}`} onClick={() => setExpanded((x) => (x === i ? null : i))}>
+                <div key={i} className={`border-b border-line px-3.5 py-2.5 ${isNew || isChanged ? "bg-[color-mix(in_oklab,var(--accent)_6%,transparent)]" : ""}`} onClick={() => clickRow(i)}>
                   <div className="flex items-center justify-between gap-3">
-                    <span className="num flex min-w-0 items-center gap-1.5 text-[15px] font-semibold text-ink">{idCol ? formatValue(val(idCol, i), idCol) : `#${i + 1}`}{badge(isNew, isChanged)}</span>
+                    <span className="num flex min-w-0 items-center gap-1.5 text-[15px] font-semibold text-ink">{idCol ? formatValue(val(idCol, i), idCol) : `#${i + 1}`}{badge(isNew, isChanged)}{notePill(note)}</span>
                     {emphCol && typeof val(emphCol, i) === "number" && <span className="num flex shrink-0 items-center gap-2 text-ink">{emphBar(i)}{formatValue(val(emphCol, i), emphCol)}</span>}
                   </div>
                   {textCols[0] && val(textCols[0], i) !== null && <div className="mt-0.5 text-[15px] text-ink">{formatValue(val(textCols[0], i), textCols[0])}</div>}
@@ -185,6 +213,7 @@ export function TableTile({ w, newIds, changedIds, comparedTo }: { w: TableWidge
                     </div>
                   )}
                   {textCols.slice(1).map((c) => val(c, i) !== null && <div key={c.id} className={`mt-1 text-[14px] text-ink-2 ${expanded === i ? "" : "truncate-2"}`}>{formatValue(val(c, i), c)}</div>)}
+                  {note && noteShown(note) && <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>{notePanel(note, i)}</div>}
                 </div>
               );
             })}
@@ -208,19 +237,23 @@ export function TableTile({ w, newIds, changedIds, comparedTo }: { w: TableWidge
               <tbody>
                 {pageRows.map((i) => {
                   const isNew = view.isNew(i), isChanged = view.isChanged(i);
+                  const note = noteOf(i);
                   return (
-                    <tr key={i} className={`group border-b border-line hover:bg-bg-hover ${isNew || isChanged ? "bg-[color-mix(in_oklab,var(--accent)_6%,transparent)]" : ""}`} onClick={() => setExpanded((x) => (x === i ? null : i))}>
+                    <Fragment key={i}>
+                    <tr className={`group ${note ? "cursor-pointer" : ""} border-b border-line hover:bg-bg-hover ${isNew || isChanged ? "bg-[color-mix(in_oklab,var(--accent)_6%,transparent)]" : ""}`} onClick={() => clickRow(i)}>
                       {cols.map((c) => {
                         const v = val(c, i);
                         const numeric = c.type === "number" || c.type === "date";
                         const listy = c.role === "text" || (typeof v === "string" && v.includes(", "));
                         return (
                           <td key={c.id} className={`align-top px-3 py-[5px] ${numeric ? "num text-right text-ink" : "text-ink-2"} ${c.role === "id" ? "num text-ink" : ""} ${w.wrap?.includes(c.id) ? "min-w-[120px] max-w-[190px]" : listy ? "max-w-[360px]" : "whitespace-nowrap"}`}>
-                            {cell(c, v, i)}
+                            {cell(c, v, i)}{note && c.id === note.field && notePill(note) && <div className="mt-0.5">{notePill(note)}</div>}
                           </td>
                         );
                       })}
                     </tr>
+                    {note && noteShown(note) && <tr className="border-b border-line"><td colSpan={cols.length} className="px-3 pt-1 pb-3">{notePanel(note, i)}</td></tr>}
+                    </Fragment>
                   );
                 })}
               </tbody>

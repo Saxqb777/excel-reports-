@@ -3,10 +3,26 @@ import { useEffect, useState } from "react";
 import GridLayout, { useContainerWidth, verticalCompactor, type Layout as RglLayout, type LayoutItem } from "react-grid-layout";
 import type { Page, Widget } from "@/lib/dashboard/types";
 import { WidgetRenderer, type IntelligenceProps } from "@/components/widgets/WidgetRenderer";
+import { useDashboard } from "@/lib/ui/dashboard-state";
 import { TileActionsProvider } from "@/components/widgets/Tile";
 
 export const ROW_HEIGHT = 36;
+/** Grid rows an open table note takes; exports make room for it instead of clipping the table. */
+const NOTE_ROWS = 9;
 const PHONE_MAX = 720;
+
+/** Exports draw table notes open: those tables grow and everything below moves down. */
+function withOpenNotes(page: Page, items: Page["grid"]): Page["grid"] {
+  let out = items;
+  for (const g of items) {
+    const w = page.widgets.find((x) => x.id === g.i);
+    const extra = w?.type === "table" ? (w.notes?.length ?? 0) * NOTE_ROWS : 0;
+    if (!extra) continue;
+    const cur = out.find((x) => x.i === g.i)!;
+    out = out.map((x) => (x.i === g.i ? { ...x, h: x.h + extra } : x.y >= cur.y + cur.h ? { ...x, y: x.y + extra } : x));
+  }
+  return out;
+}
 
 /** Below phone width, tiles stack in reading order: KPIs two per row, everything else full width. */
 function phoneLayout(page: Page, hidden: Set<string>): RglLayout {
@@ -36,7 +52,9 @@ export function Grid({ page, editable = false, onLayoutChange, onHide, intellige
   const [expanded, setExpanded] = useState<Widget | null>(null);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === "Escape") setExpanded(null); }; if (expanded) window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [expanded]);
   const hidden = new Set(page.hidden ?? []);
-  const items = page.grid.filter((g) => !hidden.has(g.i));
+  const { print } = useDashboard();
+  const visible = page.grid.filter((g) => !hidden.has(g.i));
+  const items = print ? withOpenNotes(page, visible) : visible;
   const phone = !compact && width > 0 && width < PHONE_MAX;
   const layout: RglLayout = phone ? phoneLayout(page, hidden) : items.map((g) => ({ ...g, static: !editable }));
   const canEdit = editable && !phone;

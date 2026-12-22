@@ -57,6 +57,8 @@ interface Ctx {
   isSelected: (widgetId: string) => Selection | undefined;
   searchFields: string[];
   now: number;
+  /** Rendering for a PNG or PDF: nothing can be clicked, so what opens on click is drawn open. */
+  print: boolean;
 }
 
 const DashboardCtx = createContext<Ctx | null>(null);
@@ -68,7 +70,7 @@ function selectionExpr(sel: Selection): FilterExpr {
   return sel.extra ? { and: [base, sel.extra] } : base;
 }
 
-export function DashboardProvider({ snapshot, layout, children }: { snapshot: Snapshot; layout: Layout; children: ReactNode }) {
+export function DashboardProvider({ snapshot, layout, print = false, children }: { snapshot: Snapshot; layout: Layout; print?: boolean; children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initial);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { setNow(Date.now()); }, [snapshot.uploadId]);
@@ -99,7 +101,7 @@ export function DashboardProvider({ snapshot, layout, children }: { snapshot: Sn
 
   const isSelected = useCallback((widgetId: string) => state.selections.find((s) => s.widgetId === widgetId), [state.selections]);
 
-  const value = useMemo<Ctx>(() => ({ snapshot, layout, fields, state, dispatch, maskFor, baseMask, isSelected, searchFields, now }), [snapshot, layout, fields, state, maskFor, baseMask, isSelected, searchFields, now]);
+  const value = useMemo<Ctx>(() => ({ snapshot, layout, fields, state, dispatch, maskFor, baseMask, isSelected, searchFields, now, print }), [snapshot, layout, fields, state, maskFor, baseMask, isSelected, searchFields, now, print]);
   return <DashboardCtx.Provider value={value}>{children}</DashboardCtx.Provider>;
 }
 

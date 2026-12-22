@@ -63,6 +63,18 @@ export interface DotsWidget extends WidgetBase {
   format?: MetricSpec["format"];
 }
 
+/** The explanation behind one table row, opened by clicking the row and always open in exports. */
+export interface RowNote {
+  /** The row whose `field` equals `value`. */
+  field: string;
+  value: string;
+  title: string;
+  /** Fields of that row shown as figures beside the title. */
+  facts?: string[];
+  steps?: { label: string; bad?: boolean }[];
+  body: string[];
+}
+
 export interface TableWidget extends WidgetBase {
   type: "table";
   columns: string[];
@@ -89,6 +101,9 @@ export interface TableWidget extends WidgetBase {
   /** Field whose value drives row emphasis (e.g. age). */
   emphasisField?: string;
   dense?: boolean;
+  notes?: RowNote[];
+  /** Widgets whose click filter also brings this table into view with its notes open. */
+  openFrom?: string[];
 }
 
 export interface HeatmapWidget extends WidgetBase {

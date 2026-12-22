@@ -3,7 +3,8 @@ import { getProjectById } from "@/lib/data/projects";
 import { shareSecret, shareCookieName, signShare, viewCookieName, viewCookieValue, viewGuard } from "@/lib/share/auth";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// A PDF of a dashboard with a dozen pages takes most of a minute.
+export const maxDuration = 300;
 
 /**
  * Renders the share page in headless Chromium and returns a PNG of one page or a PDF of every page.

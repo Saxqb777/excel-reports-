@@ -23,16 +23,17 @@ export interface MetricHistoryPoint { version: number; values: Record<string, nu
 
 function median(xs: number[]): number { const s = [...xs].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
 function mad(xs: number[], med: number): number { return median(xs.map((x) => Math.abs(x - med))); }
-/** Robust z-score: (x - median) / (1.4826 * MAD). Falls back to a scaled mean deviation when MAD is zero. */
-function robustZ(x: number, xs: number[]): number {
-  if (xs.length < 4) return 0;
+/** Robust z-score against one population: (x - median) / (1.4826 * MAD). Falls back to a scaled mean deviation when MAD is zero. The population is measured once, so scoring every row stays cheap. */
+function zScorer(xs: number[]): (x: number) => number {
+  if (xs.length < 4) return () => 0;
   const med = median(xs);
   const m = mad(xs, med);
-  if (m > 0) return (x - med) / (1.4826 * m);
+  if (m > 0) return (x) => (x - med) / (1.4826 * m);
   const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
   const sd = Math.sqrt(xs.reduce((a, b) => a + (b - mean) ** 2, 0) / xs.length);
-  return sd > 0 ? (x - mean) / sd : 0;
+  return (x) => (sd > 0 ? (x - mean) / sd : 0);
 }
+function robustZ(x: number, xs: number[]): number { return zScorer(xs)(x); }
 
 export function kpiValues(snapshot: Snapshot, layout: Layout): Record<string, number | null> {
   const mask = buildMask(snapshot.columns, snapshot.n, []);
@@ -68,10 +69,11 @@ export function computeAnomalies({ current, history, schema, layout }: { current
     for (const v of col) if (typeof v === "number") vals.push(v);
     if (vals.length < 6) continue;
     const med = median(vals);
+    const zOf = zScorer(vals);
     for (let i = 0; i < current.n; i++) {
       const v = col[i];
       if (typeof v !== "number") continue;
-      const z = robustZ(v, vals);
+      const z = zOf(v);
       if (Math.abs(z) >= 4 && Math.abs(v - med) >= (f.format === "days" ? 3 : 0)) {
         const rowId = idField ? String(current.columns[idField]?.[i] ?? current.rowRefs[i]) : `row ${current.rowRefs[i]}`;
         out.push({ id: `row_${f.id}_${i}`, scope: "row", fieldId: f.id, rowId, label: `${rowId} · ${f.label}`, value: v, expected: med, z, tone: Math.abs(z) >= 6 ? "neg" : "warn",

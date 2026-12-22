@@ -137,7 +137,7 @@ export function DashboardClient(props: DashboardProps) {
   if (board) {
     return (
       <TooltipProvider>
-        <DashboardProvider snapshot={snapshot} layout={layout}>
+        <DashboardProvider print={Boolean(props.print)} snapshot={snapshot} layout={layout}>
           <Boardroom pages={layout.pages} theme={theme} name={props.name} clientName={props.clientName} upload={upload} intelligence={intelligence} onExit={() => setBoard(false)} />
         </DashboardProvider>
       </TooltipProvider>
@@ -194,7 +194,7 @@ export function DashboardClient(props: DashboardProps) {
 
   return (
     <TooltipProvider>
-      <DashboardProvider snapshot={snapshot} layout={layout}>
+      <DashboardProvider print={Boolean(props.print)} snapshot={snapshot} layout={layout}>
         <UploadFlow projectId={props.projectId} locked={props.updateLocked} nextMonth={nextMonth} monthAction={monthAction} onDone={() => void refresh()}>
           {({ openPicker, busy }) => v2 ? (
             <div className={`transition-opacity duration-300 ${reloading || busy ? "opacity-80" : ""}`}>
