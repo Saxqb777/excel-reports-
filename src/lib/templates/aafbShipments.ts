@@ -65,7 +65,7 @@ export function readAafbShipments(wb: ParsedWorkbook): ShipmentRow[] {
     if (!typedMode) notes.push({ field: "Shipment mode", from: "empty", to: "Sea", reason: "No mode typed; it has a vessel and a shipping line" });
     const pod = place(text(v(c.pod2)) ?? text(v(c.pod1)));
     out.push({ line: `SHIP-${r.row}`, sheet: name, sheetRow: r.row, mode, supplier: supplier(text(v(c.supplier))), country, goods: goods(text(v(c.goods))), bl, carrier: line(text(v(c.line))),
-      vessel: mode === "Sea" ? text(v(c.vessel)) : null, incoterm: incoterm(text(v(c.inco))), fpol: pol, pod, route: [pol ?? country, pod].filter(Boolean).join(" → ") || null,
+      vessel: mode === "Sea" ? text(v(c.vessel))?.replace(/^accessible text /i, "") ?? null : null, incoterm: incoterm(text(v(c.inco))), fpol: pol, pod, route: [pol ?? country, pod].filter(Boolean).join(" → ") || null,
       departure, arrival, transit, status: status(text(v(c.status))), units: num(v(c.units)), charges: num(v(c.charges)), notes });
   }
   // A transit far beyond the usual for its loading port is a date slip more often than a slow ship.
