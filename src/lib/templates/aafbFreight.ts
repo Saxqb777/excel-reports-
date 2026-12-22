@@ -41,8 +41,8 @@ const col = (s: ParsedSheet, test: (k: string) => boolean) => s.headers.find((h)
 const isClaims = (s: ParsedSheet) => Boolean(col(s, (k) => /^original value/.test(k)) && col(s, (k) => /^net paid/.test(k)) && col(s, (k) => /credit note|^savings aed/.test(k)));
 const isRoadTab = (s: ParsedSheet) => Boolean(col(s, (k) => k === "loading schedule date") && col(s, (k) => k === "previous cost") && col(s, (k) => /^resil\w* cost/.test(k)));
 const isSeaTab = (s: ParsedSheet) => Boolean(col(s, (k) => k === "previous rate") && col(s, (k) => /^resil\w* rate/.test(k)));
-const isDump = (s: ParsedSheet) => Boolean(col(s, (k) => k === "old ocean freight") && col(s, (k) => k === "new ocean freight") && col(s, (k) => /^bill of lading/.test(k)));
-export const isAafbFreightSheet = (s: ParsedSheet) => isClaims(s) || isRoadTab(s) || isSeaTab(s) || isDump(s);
+export const isShipmentDump = (s: ParsedSheet) => Boolean(col(s, (k) => k === "old ocean freight") && col(s, (k) => k === "new ocean freight") && col(s, (k) => /^bill of lading/.test(k)));
+export const isAafbFreightSheet = (s: ParsedSheet) => isClaims(s) || isRoadTab(s) || isSeaTab(s) || isShipmentDump(s);
 
 /** The typed whereabouts of a truck ("syria", "waiting roro vessel at trieste") as one of three stages. */
 function stage(status: string | null): string | null {
@@ -81,7 +81,7 @@ export function readAafbFreight(wb: ParsedWorkbook): AafbFreight | null {
     claims.push({ name, original: num(r.cells[c.old]), paid: num(r.cells[c.paid]), saving, remark: c.rem ? text(r.cells[c.rem]) : null, row: r.row });
   }
   if (!claims.length) return null;
-  const roadTab = wb.sheets.find(isRoadTab), seaTab = wb.sheets.find(isSeaTab), dump = wb.sheets.find(isDump);
+  const roadTab = wb.sheets.find(isRoadTab), seaTab = wb.sheets.find(isSeaTab), dump = wb.sheets.find(isShipmentDump);
   const rows: FreightRow[] = [], lines: FreightLine[] = [], tabs: AafbFreight["tabs"] = [];
   const claimsName = cleanText(sheet.name);
 
@@ -180,7 +180,7 @@ export function readAafbFreight(wb: ParsedWorkbook): AafbFreight | null {
     const seaDump = dump.rows.filter((r) => seaBls.has(plateKey(text(r.cells[d.bl ?? ""])))).reduce((a, r) => a + (num(r.cells[d.old ?? ""]) ?? 0) - (num(r.cells[d.cost ?? ""]) ?? 0), 0);
     const seaClaim = sea.reduce((a, x) => a + x.saving, 0);
     tabs.push({ sheet: cleanText(dump.name), rows: dump.rows.length, saving: r2(all), counted: used.length, countedSaving: r2(used.reduce((a, x) => a + x.saving, 0)),
-      note: `The list of all shipments. It repeats the same programmes, so its own savings column is not added; only the credit note BLs are taken from it.${seaBls.size && Math.abs(seaDump - seaClaim) > 1 ? ` For the ${seaBls.size} resilience sea BLs it shows ${fmt(seaDump)} of ocean freight saved against ${fmt(seaClaim)} on the resilience sheet; the resilience sheet is used, as on the savings sheet.` : ""}` });
+      note: `The list of all shipments. It repeats the same programmes, so its own savings column is not added; only the credit note BLs are counted from it. Its dates, containers and port charges are shown on Shipments & transit.${seaBls.size && Math.abs(seaDump - seaClaim) > 1 ? ` For the ${seaBls.size} resilience sea BLs it shows ${fmt(seaDump)} of ocean freight saved against ${fmt(seaClaim)} on the resilience sheet; the resilience sheet is used, as on the savings sheet.` : ""}` });
   }
   return { sheetName: claimsName, claims, total, rows, lines, tabs };
 }

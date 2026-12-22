@@ -6,6 +6,7 @@ import type { MetricSpec } from "@/lib/engine/metrics";
 import type { Layout, Widget } from "@/lib/dashboard/types";
 import { BMB_STREAM, BMB_UNIT, SHEET_RATE, bmbOtherSheets, isBmbExportSheet, readBmb, type BmbResult } from "./bmb";
 import { RESILIENCE_STREAM, WAIVER_STREAM, claimMatch, isAafbFreightSheet, readAafbFreight, type AafbFreight } from "./aafbFreight";
+import { TRACK_STREAM, readAafbShipments } from "./aafbShipments";
 import { ALFOAH_STREAM, ALFOAH_UNIT, alFoahRecon, isAlFoahFreightSheet, readAlFoah, type AlFoahResult } from "./alfoah";
 import { IMPORT_STREAM, transitOf, blsToResult, inputAux, isBmbTemplateExport, isBmbTemplateImport, isBmbTemplateSheet, readTemplateBls, readTemplateImports, type BmbImport } from "./bmbTemplate";
 
@@ -42,6 +43,8 @@ const H = {
   costCarrier: "Carrier cost (AED)", costTransport: "Transport cost (AED)", costClearance: "Clearance cost (AED)", costDocs: "Documentation (AED)", costExtra: "Additional charges (AED)",
   sales: "Sales person", fpol: "Port of loading (FPOL)", lane: "FPOL → port of discharge", weightT: "Weight (t)", transit: "Transit (days)", planned: "Planned transit (days)",
   late: "Arrived late", onTime: "On time", marginPer: "Margin per container (AED)",
+  // Al Ain Food shipment list (tracking only, no savings).
+  mode: "Shipping mode", shipUnits: "Containers or trucks shipped", portCharges: "Port and destination charges (AED)",
 } as const;
 /** The business unit of the AAFB logistics team's savings report. */
 export const AAFB_UNIT = "Al Ain Food";
@@ -61,8 +64,8 @@ const WHERE_NOW = ["Not sailed yet", "At sea", "Arrived"] as const;
 export const UNIT_ORDER = [AAFB_UNIT, BMB_UNIT, ALFOAH_UNIT];
 const HEADERS: string[] = Object.values(H);
 
-export const STREAMS = { road: "Road border clearance", sea: "Sea port clearance", spare: "Spare parts clearance", inhouse: "In-house customs work", waiver: WAIVER_STREAM, resilience: RESILIENCE_STREAM, bmb: BMB_STREAM, bmbImport: IMPORT_STREAM, alfoah: ALFOAH_STREAM } as const;
-const STREAM_ORDER: string[] = [STREAMS.waiver, STREAMS.resilience, STREAMS.road, STREAMS.sea, STREAMS.spare, STREAMS.inhouse, STREAMS.bmb, STREAMS.bmbImport, STREAMS.alfoah];
+export const STREAMS = { road: "Road border clearance", sea: "Sea port clearance", spare: "Spare parts clearance", inhouse: "In-house customs work", waiver: WAIVER_STREAM, resilience: RESILIENCE_STREAM, bmb: BMB_STREAM, bmbImport: IMPORT_STREAM, alfoah: ALFOAH_STREAM, track: TRACK_STREAM } as const;
+const STREAM_ORDER: string[] = [STREAMS.waiver, STREAMS.resilience, STREAMS.road, STREAMS.sea, STREAMS.spare, STREAMS.inhouse, STREAMS.bmb, STREAMS.bmbImport, STREAMS.alfoah, STREAMS.track];
 
 type Kind = "sea" | "road" | "spare" | "log" | "other";
 interface FeeCol { header: string; component: string }
@@ -416,6 +419,18 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
     rows.push({ row: ++n, cells });
   }
 
+  // The list of import shipments: dates, containers and port charges, no savings.
+  if (!alfoahSheet) for (const x of readAafbShipments(wb)) {
+    const month = x.arrival === null ? null : Date.UTC(new Date(x.arrival).getUTCFullYear(), new Date(x.arrival).getUTCMonth(), 1);
+    rows.push({ row: ++n, cells: {
+      ...Object.fromEntries(HEADERS.map((h) => [h, null])),
+      [H.line]: x.line, [H.stream]: TRACK_STREAM, [H.source]: x.sheet, [H.sheetRow]: String(x.sheetRow), [H.date]: isoDt(x.arrival), [H.month]: isoDt(month),
+      [H.bu]: "AAFB", [H.direction]: "Import", [H.port]: x.pod, [H.route]: x.route, [H.country]: x.country, [H.partner]: x.supplier, [H.commodity]: x.goods, [H.reference]: x.bl,
+      [H.cur]: x.carrier, [H.notes]: x.notes.length ? JSON.stringify(x.notes) : null, [H.team]: AAFB_UNIT, [H.incoterms]: x.incoterm, [H.vessel]: x.vessel, [H.pod]: x.pod, [H.fpol]: x.fpol, [H.lane]: x.route,
+      [H.ets]: isoDt(x.departure), [H.etaRevised]: isoDt(x.arrival), [H.transit]: x.transit, [H.shipStatus]: x.status, [H.mode]: x.mode, [H.shipUnits]: x.units, [H.portCharges]: x.charges,
+    } });
+  }
+
   // BMB export freight: one line per container, the BL's budget, cost and saving spread over its containers.
   const bmb = tplExport ? (() => { const bls = readTemplateBls(tplExport); return { ...blsToResult(bls, cleanText(tplExport.name)), blList: bls }; })() : bmbSheet ? readBmb(bmbSheet) : tplImport ? { ...blsToResult([], "Export"), blList: [] } : null;
   const imports = tplImport ? readTemplateImports(tplImport) : [];
@@ -736,7 +751,7 @@ const SPEC: Record<string, Spec> = {
   [H.eta]: { id: "eta", type: "date", role: "date", format: "date" },
   [H.etaRevised]: { id: "eta_revised", type: "date", role: "date", format: "date" },
   [H.delay]: { id: "delay_days", type: "number", role: "measure", format: "integer", aggregate: "max", noAnomalies: true },
-  [H.shipStatus]: { id: "ship_status", type: "string", role: "dimension", order: ["Planned", "At origin port", "In transit", "Delivered", "Arrived", "Returned", "On the way", "Not loaded yet"] },
+  [H.shipStatus]: { id: "ship_status", type: "string", role: "dimension", order: ["Planned", "At origin port", "In transit", "Delivered", "Arrived", "Returned", "On the way", "Not loaded yet", "In customs", "Pending"] },
   [H.costCarrier]: { id: "cost_carrier", label: "Carrier cost (AED)", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true },
   [H.costTransport]: { id: "cost_transport", label: "Transport cost (AED)", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true },
   [H.costClearance]: { id: "cost_clearance", label: "Clearance cost (AED)", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true },
@@ -751,6 +766,9 @@ const SPEC: Record<string, Spec> = {
   [H.late]: { id: "late", label: "Arrived late", type: "number", role: "measure", format: "integer", aggregate: "sum", noAnomalies: true },
   [H.onTime]: { id: "on_time", label: "On time", type: "number", role: "measure", format: "percent", aggregate: "avg", noAnomalies: true },
   [H.marginPer]: { id: "margin_per", label: "Margin per container (AED)", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "avg", noAnomalies: true, hidden: true },
+  [H.mode]: { id: "mode", type: "string", role: "dimension", order: ["Sea", "Road"] },
+  [H.shipUnits]: { id: "ship_units", type: "number", role: "measure", format: "integer", aggregate: "sum", noAnomalies: true, hidden: true },
+  [H.portCharges]: { id: "port_charges", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true, hidden: true },
 };
 
 export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaMap {
@@ -791,6 +809,19 @@ export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaM
   fields.push({ id: "customer", label: "Customer", source: null, type: "string", role: "dimension", hidden: true, derived: alf("partner") });
   fields.push({ id: "delay_avg", label: "Average delay (days)", source: null, type: "number", role: "measure", format: "decimal", aggregate: "avg", hidden: true, noAnomalies: true, derived: alf("delay_days") });
   fields.push({ id: "delay_max", label: "Longest delay (days)", source: null, type: "number", role: "measure", format: "integer", aggregate: "max", hidden: true, noAnomalies: true, derived: alf("delay_days") });
+  // Al Ain Food shipments: one per row, transit as average, fastest and slowest, and where each one is today.
+  const trk = (from: string) => ({ kind: "case" as const, cases: [{ when: { field: "stream", op: "eq" as const, value: STREAMS.track }, from }], fallback: null });
+  fields.push({ id: "shipments", label: "Shipments", source: null, type: "number", role: "measure", format: "integer", aggregate: "sum", hidden: true, noAnomalies: true, derived: { kind: "case", cases: [{ when: { field: "stream", op: "eq", value: STREAMS.track }, value: 1 }], fallback: null } });
+  fields.push({ id: "tt_avg", label: "Average transit (days)", source: null, type: "number", role: "measure", format: "integer", aggregate: "avg", hidden: true, noAnomalies: true, derived: trk("transit_days") });
+  fields.push({ id: "tt_min", label: "Fastest (days)", source: null, type: "number", role: "measure", format: "integer", aggregate: "min", hidden: true, noAnomalies: true, derived: trk("transit_days") });
+  fields.push({ id: "tt_max", label: "Slowest (days)", source: null, type: "number", role: "measure", format: "integer", aggregate: "max", hidden: true, noAnomalies: true, derived: trk("transit_days") });
+  fields.push({ id: "days_late", label: "Days late", source: null, type: "number", role: "measure", format: "integer", aggregate: "max", hidden: true, noAnomalies: true, derived: { kind: "ageDays", from: "eta_revised" } });
+  fields.push({ id: "charge_per", label: "Port charges per container (AED)", source: null, type: "number", role: "measure", format: "currency", currency: CURRENCY, hidden: true, noAnomalies: true, derived: { kind: "ratio", num: "port_charges", den: "ship_units" } });
+  fields.push({ id: "ship_stage", label: "Where it is now", source: null, type: "string", role: "dimension", hidden: true, order: ["On the way", "ETA passed, still pending", "In customs", "Delivered"], derived: { kind: "case", cases: [
+    { when: { field: "stream", op: "neq", value: STREAMS.track }, value: null as unknown as string },
+    { when: { field: "ship_status", op: "in", value: ["Delivered", "In customs"] }, from: "ship_status" },
+    { when: { field: "days_to_arrive", op: "lt", value: 0 }, value: "ETA passed, still pending" },
+  ], fallback: "On the way" } });
   // The typed status says less than the dates do (Planned or In transit for a container whose arrival date has passed).
   fields.push({ id: "saving_per", label: "Saving per container (AED)", source: null, type: "number", role: "measure", format: "currency", currency: CURRENCY, aggregate: "avg", hidden: true, noAnomalies: true, derived: { kind: "case", cases: [{ when: { field: "stream", op: "eq", value: STREAMS.bmb }, from: "savings" }], fallback: null } });
   fields.push({ id: "status_behind", label: "Typed status behind the dates", source: null, type: "string", role: "dimension", derived: { kind: "case", cases: [
@@ -813,6 +844,8 @@ const cut = (filter?: FilterExpr): MetricSpec => ({ agg: "ratio", field: "saving
 const units = (filter?: FilterExpr): MetricSpec => ({ agg: "sum", field: "units", format: "integer", ...(filter ? { filter } : {}) });
 const perUnit = (field: "old_fee" | "new_fee", filter?: FilterExpr): MetricSpec => ({ agg: "ratio", field, over: "units", format: "currency", currency: CURRENCY, ...(filter ? { filter } : {}) });
 const and = (...f: FilterExpr[]): FilterExpr => ({ and: f });
+/** Lines that carry a saving (the shipment list does not). */
+const SAVED: FilterExpr = { field: "savings", op: "notNull" };
 
 type Grid = { i: string; x: number; y: number; w: number; h: number; minH?: number }[];
 /** Short headings for the freight tables: the subtitle says the amounts are in AED. */
@@ -843,12 +876,12 @@ export function savingsLayout(): Layout {
   const overview = page("overview", "Overview", [
     { id: "hero", type: "hero", title: "Total savings", metric: { ...sav(), decimals: 2 }, caption: "AED saved on logistics costs", aside: { metric: units(), label: "trucks and containers" }, progress: { metric: cut(), label: "of the old cost cut" }, trend: { dateField: "month", unit: "month" },
       tiles: [{ label: AAFB_UNIT, metric: sav(AAFB), onClick: AAFB }, { label: BMB_UNIT, metric: sav(BMB), onClick: BMB }, { label: ALFOAH_UNIT, metric: sav(ALFU), onClick: ALFU }] },
-    { id: "monthly", type: "bar", title: "Savings by month", subtitle: "AED by unit; lump-sum waivers have no month in the workbook", dimension: "month_label", metric: sav(), stackBy: "team", sort: "date", colorBy: "categorical", orientation: "vertical" },
+    { id: "monthly", type: "bar", title: "Savings by month", subtitle: "AED by unit; lump-sum waivers have no month in the workbook", dimension: "month_label", metric: sav(), filter: SAVED, stackBy: "team", sort: "date", colorBy: "categorical", orientation: "vertical" },
     { id: "insights", type: "insights", title: "What changed since the last update" },
-    { id: "kpi_latest", type: "kpi", title: "Saved in the latest month", metric: sav(LATEST), good: "up", onClick: LATEST, secondary: { metric: cnt(LATEST), label: "lines, each unit's latest month" } },
+    { id: "kpi_latest", type: "kpi", title: "Saved in the latest month", metric: sav(LATEST), good: "up", onClick: LATEST, secondary: { metric: cnt(and(LATEST, SAVED)), label: "lines, each unit's latest month" } },
     { id: "kpi_before", type: "kpi", title: "Cost before the change", metric: fee("old_fee"), good: "none", secondary: { metric: fee("new_fee"), label: "paid now for the same work" } },
     { id: "kpi_avg", type: "kpi", title: "Saved per truck or container", metric: { agg: "ratio", field: "savings", over: "units", format: "currency", currency: CURRENCY }, good: "up", secondary: { metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY }, label: "largest single saving" } },
-    { id: "kpi_units", type: "kpi", title: "Trucks and containers", metric: units(), good: "up", secondary: { metric: { agg: "distinct", field: "partner", format: "integer" }, label: "suppliers and customers" } },
+    { id: "kpi_units", type: "kpi", title: "Trucks and containers", metric: units(), good: "up", secondary: { metric: { agg: "distinct", field: "partner", format: "integer", filter: SAVED }, label: "suppliers and customers" } },
     { id: "streams", type: "cards", title: "Streams", hideEmpty: true, items: [
       { label: "Waivers and credit notes", metric: sav(WAIV), ring: cut(WAIV), ringLabel: "of the bill", caption: { metric: fee("new_fee", WAIV), label: "net paid" }, onClick: WAIV, color: "#0f766e" },
       { label: "Resilience freight", metric: sav(RESI), ring: cut(RESI), ringLabel: "cost cut", caption: { metric: units(RESI), label: "trucks and containers" }, onClick: RESI, color: "#0891b2" },
@@ -860,7 +893,7 @@ export function savingsLayout(): Layout {
       { label: "Al Foah export freight", metric: sav(ALF), ring: cut(ALF), ringLabel: "of the sales price kept", caption: { metric: cnt(ALF), label: "containers" }, onClick: ALF, color: "#7c5cff" },
     ] },
     { id: "before_after", type: "line", title: "Cost of the same work, before and after", subtitle: "AED per month: old cost (or budget) against what is paid now", dateField: "month", unit: "month", series: [{ label: "Before", metric: fee("old_fee"), kind: "bar" }, { label: "Now", metric: fee("new_fee"), kind: "bar" }] },
-    { id: "by_stream", type: "bar", title: "Where it comes from", subtitle: "AED by stream", dimension: "stream", metric: sav(), filter: { field: "savings", op: "notNull" }, sort: "value", colorBy: "single", orientation: "horizontal" },
+    { id: "by_stream", type: "bar", title: "Where it comes from", subtitle: "AED by stream", dimension: "stream", metric: sav(), filter: SAVED, sort: "value", colorBy: "single", orientation: "horizontal" },
     { id: "initiatives", type: "bar", title: "What changed", subtitle: "AED by initiative", dimension: "initiative", metric: sav(), colorBy: "single", orientation: "horizontal", topN: 20 },
   ], [
     { i: "hero", x: 0, y: 0, w: 5, h: 8 }, { i: "monthly", x: 5, y: 0, w: 7, h: 8 },
@@ -1091,8 +1124,55 @@ export function savingsLayout(): Layout {
     { i: "frt_bl_list", x: 0, y: 45, w: 12, h: 17 },
   ]), unit: AAFB_UNIT };
 
+  // Al Ain Food: the list of import shipments, by sea and by road.
+  const TRK: FilterExpr = { field: "stream", op: "eq", value: STREAMS.track };
+  const TSEA = and(TRK, { field: "mode", op: "eq", value: "Sea" });
+  const TROAD = and(TRK, { field: "mode", op: "eq", value: "Road" });
+  const stage = (v: string) => and(TRK, { field: "ship_stage", op: "eq", value: v });
+  const BE: FilterExpr = { field: "country", op: "eq", value: "Belgium" };
+  const usual = (filter: FilterExpr): MetricSpec => ({ agg: "median", field: "transit_days", format: "days", filter });
+  const shipped = (filter: FilterExpr): MetricSpec => ({ agg: "sum", field: "ship_units", format: "integer", filter });
+  const charges = (filter: FilterExpr): MetricSpec => ({ agg: "sum", field: "port_charges", format: "currency", currency: CURRENCY, decimals: 2, filter });
+  const TL = { shipments: "Shipments", ship_units: "Containers", tt_avg: "Average", tt_min: "Fastest", tt_max: "Slowest", cur_agent: "Shipping line", partner: "Supplier", commodity: "Goods", reference: "BL or truck", ets: "Departure", eta_revised: "ETA", port_charges: "Port charges", charge_per: "Per container", lane: "Route", ship_stage: "Where it is now", transit_days: "Transit", days_to_arrive: "Days to go", mode: "Mode" };
+  const aafShip = { ...page("aaf_ship", "Shipments & transit", [
+    { id: "afs_n", type: "kpi", title: "Shipments", metric: cnt(TRK), good: "none", secondary: { metric: { agg: "distinct", field: "country", format: "integer", filter: TRK }, label: "countries" } },
+    { id: "afs_units", type: "kpi", title: "Containers by sea", metric: shipped(TSEA), good: "none", secondary: { metric: shipped(TROAD), label: "trucks by road" } },
+    { id: "afs_way", type: "kpi", title: "On the way now", metric: cnt(stage("On the way")), good: "none", onClick: { field: "ship_stage", op: "eq", value: "On the way" }, secondary: { metric: shipped(stage("On the way")), label: "containers and trucks" } },
+    { id: "afs_late", type: "kpi", title: "ETA passed, still pending", metric: cnt(stage("ETA passed, still pending")), good: "down", onClick: { field: "ship_stage", op: "eq", value: "ETA passed, still pending" }, secondary: { metric: cnt(stage("In customs")), label: "in customs" } },
+    { id: "afs_charge", type: "kpi", title: "Port charges, sea", metric: charges(TSEA), good: "none", secondary: { metric: { agg: "ratio", field: "port_charges", over: "ship_units", format: "currency", currency: CURRENCY, filter: TSEA }, label: "per container" } },
+    { id: "afs_cards", type: "cards", title: "Usual transit", items: [
+      { label: "Usual transit by sea", metric: usual(TSEA), caption: { metric: cnt(TSEA), label: "shipments, departure to ETA" }, color: "var(--c3)" },
+      { label: "Usual transit by road", metric: usual(TROAD), caption: { metric: cnt(TROAD), label: "shipments, departure to ETA" }, color: "var(--c1)" },
+      { label: "Belgium by sea", metric: usual(and(TSEA, BE)), caption: { metric: cnt(and(TSEA, BE)), label: "shipments" }, color: "#0891b2" },
+      { label: "Belgium by road", metric: usual(and(TROAD, BE)), caption: { metric: cnt(and(TROAD, BE)), label: "shipments" }, color: "#0f766e" },
+    ] },
+    { id: "afs_month", type: "bar", title: "Shipments by arrival month", subtitle: "By sea and by road", dimension: "month_label", metric: cnt(TRK), filter: TRK, stackBy: "mode", sort: "date", colorBy: "categorical", orientation: "vertical" },
+    { id: "afs_where", type: "rings", title: "Where they are now", subtitle: "Typed status, with today's date", dimension: "ship_stage", metric: cnt(TRK), filter: TRK, topN: 5, colors: { Delivered: "var(--pos)", "On the way": "var(--c3)", "In customs": "var(--c5)", "ETA passed, still pending": "var(--warn-mark)" } },
+    { type: "table", id: "afs_sea", title: "Transit by sea, by country", subtitle: "Days from departure to ETA", bare: true, labels: TL, filter: TSEA, groupBy: "country", columns: ["country", "shipments", "ship_units", "tt_avg", "tt_min", "tt_max"], sort: { field: "shipments", dir: "desc" }, rowLabel: "countries", pageSize: 20 },
+    { id: "afs_road", type: "bar", title: "Transit by road, by country", subtitle: "Average days from departure to ETA", dimension: "country", metric: { agg: "avg", field: "transit_days", format: "days", filter: TROAD }, filter: TROAD, colorBy: "single", orientation: "horizontal", share: false },
+    { type: "table", id: "afs_lines", title: "Shipping lines", subtitle: "Transit in days; port and destination charges in AED", bare: true, labels: TL, filter: TSEA, groupBy: "cur_agent", columns: ["cur_agent", "shipments", "ship_units", "tt_avg", "tt_min", "tt_max", "port_charges", "charge_per"], sort: { field: "ship_units", dir: "desc" }, rowLabel: "lines", pageSize: 20 },
+    { type: "table", id: "afs_routes", title: "Every route", subtitle: "Loading port to final port, days from departure to ETA", bare: true, labels: { ...TL, ship_units: "Containers or trucks" }, filter: TRK, groupBy: "lane", columns: ["lane", "country", "mode", "shipments", "ship_units", "tt_avg", "tt_min", "tt_max"], sort: { field: "shipments", dir: "desc" }, rowLabel: "routes", pageSize: 40 },
+    { type: "table", id: "afs_suppliers", title: "Suppliers", subtitle: "Shipments, containers and average transit", bare: true, labels: { ...TL, ship_units: "Containers or trucks", tt_avg: "Transit (days)" }, filter: TRK, groupBy: "partner", columns: ["partner", "shipments", "ship_units", "tt_avg"], sort: { field: "ship_units", dir: "desc" }, rowLabel: "suppliers", pageSize: 30 },
+    { id: "afs_goods", type: "bar", title: "What is shipped", subtitle: "Containers and trucks by goods", dimension: "commodity", metric: shipped(TRK), filter: TRK, colorBy: "single", orientation: "horizontal", includeNull: true },
+    { id: "afs_inco", type: "bar", title: "Who arranges the freight", subtitle: "Shipments by incoterm", dimension: "incoterms", metric: cnt(TRK), filter: TRK, colorBy: "single", orientation: "horizontal", includeNull: true },
+    { type: "table", id: "afs_next", title: "Arriving next", subtitle: "Still on the way, nearest ETA first", bare: true, wrap: ["lane", "partner"], labels: TL, filter: stage("On the way"), columns: ["eta_revised", "days_to_arrive", "partner", "commodity", "ship_units", "mode", "cur_agent", "lane", "reference"], sort: { field: "eta_revised", dir: "asc" }, search: true, pageSize: 40, rowLabel: "shipments" },
+    { type: "table", id: "afs_check", title: "To follow up", subtitle: "The ETA has passed but the status is still pending: chase it, or update the status in the sheet", bare: true, wrap: ["lane", "partner"], labels: TL, filter: stage("ETA passed, still pending"), columns: ["eta_revised", "days_late", "partner", "commodity", "ship_units", "mode", "cur_agent", "lane", "reference"], sort: { field: "eta_revised", dir: "asc" }, search: true, pageSize: 40, rowLabel: "shipments" },
+    { type: "table", id: "afs_all", title: "All shipments", subtitle: "Every shipment on the list; transit in days", bare: true, wrap: ["lane", "partner", "reference"], labels: TL, filter: TRK, columns: ["reference", "partner", "ship_units", "mode", "cur_agent", "vessel", "lane", "ets", "eta_revised", "transit_days", "ship_stage"], sort: { field: "eta_revised", dir: "desc" }, statusField: "ship_stage", search: true, pageSize: 30, rowLabel: "shipments" },
+  ], [
+    { i: "afs_n", x: 0, y: 0, w: 2, h: 3 }, { i: "afs_units", x: 2, y: 0, w: 2, h: 3 }, { i: "afs_way", x: 4, y: 0, w: 2, h: 3 }, { i: "afs_late", x: 6, y: 0, w: 3, h: 3 }, { i: "afs_charge", x: 9, y: 0, w: 3, h: 3 },
+    { i: "afs_cards", x: 0, y: 3, w: 12, h: 3 },
+    { i: "afs_month", x: 0, y: 6, w: 7, h: 8 }, { i: "afs_where", x: 7, y: 6, w: 5, h: 8 },
+    { i: "afs_sea", x: 0, y: 14, w: 7, h: 10 }, { i: "afs_road", x: 7, y: 14, w: 5, h: 10 },
+    { i: "afs_lines", x: 0, y: 24, w: 12, h: 8 },
+    { i: "afs_next", x: 0, y: 32, w: 12, h: 12 },
+    { i: "afs_check", x: 0, y: 44, w: 12, h: 11 },
+    { i: "afs_suppliers", x: 0, y: 55, w: 7, h: 13 }, { i: "afs_goods", x: 7, y: 55, w: 5, h: 8 }, { i: "afs_inco", x: 7, y: 63, w: 5, h: 5 },
+    { i: "afs_routes", x: 0, y: 68, w: 12, h: 14 },
+    { i: "afs_all", x: 0, y: 82, w: 12, h: 16 },
+  ]), unit: AAFB_UNIT };
+
   const register = page("register", "Register", [
-    { type: "table", id: "register", title: "All savings lines", subtitle: "One line per truck, container or job; the Line column points back to the sheet and row", columns: ["line", "team", "stream", "date", "initiative", "port", "country", "partner", "reference", "unit_ref", "agent_change", "old_fee", "new_fee", "savings"], sort: { field: "date", dir: "desc" }, search: true, pageSize: 60 },
+    { type: "table", id: "register", title: "All savings lines", filter: { field: "stream", op: "neq", value: STREAMS.track }, subtitle: "One line per truck, container or job; the Line column points back to the sheet and row", columns: ["line", "team", "stream", "date", "initiative", "port", "country", "partner", "reference", "unit_ref", "agent_change", "old_fee", "new_fee", "savings"], sort: { field: "date", dir: "desc" }, search: true, pageSize: 60 },
   ], [{ i: "register", x: 0, y: 0, w: 12, h: 18 }]);
 
   const quality = page("quality", "Data quality", [{ id: "quality", type: "quality", title: "Data quality" }], [{ i: "quality", x: 0, y: 0, w: 12, h: 16 }]);
@@ -1110,7 +1190,7 @@ export function savingsLayout(): Layout {
       { kind: "select", field: "country", label: "Country" },
       { kind: "search", field: "reference", label: "Search" },
     ],
-    pages: [overview, freight, { ...road, unit: AAFB_UNIT }, { ...sea, unit: AAFB_UNIT }, { ...other, unit: AAFB_UNIT }, bmb, bmbImport, bmbShip, alfoah, ship, tie, register, quality],
+    pages: [overview, freight, { ...road, unit: AAFB_UNIT }, { ...sea, unit: AAFB_UNIT }, { ...other, unit: AAFB_UNIT }, aafShip, bmb, bmbImport, bmbShip, alfoah, ship, tie, register, quality],
     switcher: { field: "team", label: "Business unit", all: "Group", allColor: "#4f46e5", options: [{ value: AAFB_UNIT, color: "#12965e" }, { value: BMB_UNIT, color: "#e2701d" }, { value: ALFOAH_UNIT, color: "#7c5cff" }] },
   } as Layout;
 }

@@ -183,12 +183,15 @@ export function timeSeries(snapshot: Pick<Snapshot, "columns" | "n">, mask: Uint
   const { columns, n } = snapshot;
   const col = columns[dateField];
   if (!col) return [];
+  const summed = metric.agg === "sum" && metric.field ? columns[metric.field] : undefined;
   const buckets = new Map<number, number[]>();
   let min = Infinity, max = -Infinity;
   for (let i = 0; i < n; i++) {
     if (!mask[i]) continue;
     const v = col[i];
     if (typeof v !== "number") continue;
+    // A row with nothing to sum (a shipment without a saving) does not open a period of its own.
+    if (summed && summed[i] === null) continue;
     const t = periodStart(v, unit);
     if (t < min) min = t;
     if (t > max) max = t;
