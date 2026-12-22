@@ -362,7 +362,7 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
         if (date !== null && month !== null && date >= Date.UTC(new Date(month).getUTCFullYear(), new Date(month).getUTCMonth() + 1, 1)) { res.lateRows++; res.lateMax = Math.max(res.lateMax ?? 0, date); }
         const byComp = fees.get(stream) ?? new Map();
         fees.set(stream, byComp);
-        const comps = new Set([...oldParts, ...newParts].map((p) => p.f.component));
+        const comps = new Set(noFee ? [] : [...oldParts, ...newParts].map((p) => p.f.component));
         for (const comp of comps) {
           const o = oldParts.filter((p) => p.f.component === comp).reduce((a, p) => a + (p.v ?? 0), 0);
           const nw = newParts.filter((p) => p.f.component === comp).reduce((a, p) => a + (p.v ?? 0), 0);
