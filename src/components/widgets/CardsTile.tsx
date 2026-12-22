@@ -26,8 +26,8 @@ export function CardsTile({ w }: { w: CardsWidget }) {
     dispatch({ type: "toggle", selection: { widgetId: w.id, field: "__cards__", values: [String(i)], label: it.label, extra: it.onClick } });
   };
   return (
-    <section className="h-full w-full" aria-label={w.title}>
-      <div className="grid h-full gap-4" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(200px, 1fr))` }}>
+    <section className="cards-row h-full w-full" aria-label={w.title}>
+      <div className="grid h-full gap-4" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(240px, 1fr))`, gridAutoRows: "minmax(0, 150px)", alignContent: "start" }}>
         {w.items.map((it, i) => {
           const v = values[i];
           if (w.hideEmpty && !v.value) return null;
@@ -39,7 +39,7 @@ export function CardsTile({ w }: { w: CardsWidget }) {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="truncate text-[15.5px] font-semibold leading-tight">{it.label}</div>
-                  <div className="num mt-1.5 text-[26px] font-bold leading-none tracking-[-0.02em]">{formatNumber(v.value, it.metric.format ?? "integer", it.metric.currency, true, it.metric.decimals)}</div>
+                  <div className="num mt-1.5 whitespace-nowrap text-[26px] font-bold leading-none tracking-[-0.02em]">{formatNumber(v.value, it.metric.format ?? "integer", it.metric.currency, true, it.metric.decimals)}</div>
                 </div>
                 {it.ring && (
                   <span className="flex shrink-0 flex-col items-center gap-1">

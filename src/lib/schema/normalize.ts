@@ -222,6 +222,9 @@ export function buildSnapshot(schema: SchemaMap, sheet: ParsedSheet, opts: Build
       for (let i = 0; i < n; i++) if (typeof a[i] === "number") { const p = periodStart(a[i] as number, spec.unit); if (p > cap) continue; const k = by ? String(by[i] ?? "") : ""; latest.set(k, Math.max(latest.get(k) ?? -Infinity, p)); }
       const label = spec.unit === "month" ? "Latest month" : "Latest week";
       for (let i = 0; i < n; i++) if (typeof a[i] === "number") out[i] = periodStart(a[i] as number, spec.unit) === latest.get(by ? String(by[i] ?? "") : "") ? label : "Earlier";
+    } else if (spec.kind === "ratio") {
+      const a = getCol(spec.num), b = getCol(spec.den);
+      for (let i = 0; i < n; i++) { const x = a[i], y = b[i]; if (typeof x === "number" && typeof y === "number" && y !== 0) out[i] = x / y; }
     } else if (spec.kind === "case") {
       const froms = spec.cases.map((c) => (c.from ? getCol(c.from) : null));
       for (let i = 0; i < n; i++) {
@@ -404,6 +407,7 @@ function topoOrder(derived: Field[]): Field[] {
       case "baseRef": return [s.from];
       case "monthLabel": return [s.from];
       case "case": return s.cases.flatMap((c) => [...filterFields(c.when), ...(c.from ? [c.from] : [])]);
+      case "ratio": return [s.num, s.den];
       case "rowKey": return s.candidates.map((c) => c.field);
       case "convert": return [s.from, s.currency];
       case "latestPeriod": return s.per ? [s.from, s.per] : [s.from];

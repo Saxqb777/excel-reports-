@@ -37,6 +37,8 @@ export type DerivedSpec =
   /** "Jan 2026" from a date, for month bars that stack by another dimension (sorted with `sort: "date"`). */
   | { kind: "monthLabel"; from: string }
   /** The first case whose filter the row matches gives the value: a constant, or another field's value (`from`). */
+  /** num ÷ den (cost per tonne). Rolled-up table rows divide the sums over the rows that have both, never average the ratios. */
+  | { kind: "ratio"; num: string; den: string }
   | { kind: "case"; cases: { when: FilterExpr; value?: string | number; from?: string }[]; fallback?: string | number | null }
   /**
    * A row identifier that survives rows being inserted or re-sorted: the first candidate field with a value (matching

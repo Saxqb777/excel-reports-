@@ -80,6 +80,12 @@ export interface TableWidget extends WidgetBase {
   groupBy?: string;
   /** Word for the row count in the footer, e.g. "containers". */
   rowLabel?: string;
+  /** Shorter column headings for this table only, by field id. */
+  labels?: Record<string, string>;
+  /** Text columns that wrap instead of stretching the table (long company names). */
+  wrap?: string[];
+  /** Amounts without the currency in every cell (the subtitle says which currency). */
+  bare?: boolean;
   /** Field whose value drives row emphasis (e.g. age). */
   emphasisField?: string;
   dense?: boolean;

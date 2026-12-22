@@ -41,6 +41,13 @@ function rollup(f: Field, vals: ColumnValue[]): ColumnValue {
   return [...new Set(vs.map(String))].join(", ");
 }
 
+/** A ratio over several rows: the sums divided, over the rows that have both sides. */
+function ratioOf(rows: number[], num: ColumnValue[], den: ColumnValue[]): number | null {
+  let a = 0, b = 0;
+  for (const i of rows) { const x = num[i], y = den[i]; if (typeof x === "number" && typeof y === "number" && y !== 0) { a += x; b += y; } }
+  return b ? a / b : null;
+}
+
 function sortRows(rows: number[], columns: Record<string, ColumnValue[]>, sort: { field: string; dir: "asc" | "desc" } | null): number[] {
   if (!sort) return rows;
   const col = columns[sort.field] ?? [];
@@ -80,7 +87,9 @@ function buildView(snapshot: Snapshot, mask: Uint8Array, filter: FilterExpr | un
   for (const f of snapshot.fields) {
     const src = snapshot.columns[f.id];
     if (!src) continue;
-    columns[f.id] = members.map((m) => rollup(f, m.map((i) => src[i])));
+    const ratio = f.derived?.kind === "ratio" ? f.derived : null;
+    const num = ratio && snapshot.columns[ratio.num], den = ratio && snapshot.columns[ratio.den];
+    columns[f.id] = num && den ? members.map((m) => ratioOf(m, num, den)) : members.map((m) => rollup(f, m.map((i) => src[i])));
   }
   if (nullGroup >= 0 && groupBy && columns[groupBy]) columns[groupBy][nullGroup] = "Not set";
   // A rolled-up container shows its shared reference, not the list of its split lines.
@@ -107,7 +116,7 @@ export function TableTile({ w, newIds, changedIds, comparedTo }: { w: TableWidge
   const [expanded, setExpanded] = useState<number | null>(null);
   const [wrapRef, size] = useSize<HTMLDivElement>();
   const cards = size.width > 0 && size.width < CARD_MAX;
-  const cols = w.columns.map((id) => fields.get(id)).filter((f): f is Field => Boolean(f));
+  const cols = w.columns.map((id) => fields.get(id)).filter((f): f is Field => Boolean(f)).map((f) => (w.labels?.[f.id] || (w.bare && f.format === "currency") ? { ...f, label: w.labels?.[f.id] ?? f.label, ...(w.bare && f.format === "currency" ? { format: "integer" as const } : {}) } : f));
   const pageSize = w.pageSize ?? 25;
   const view = useMemo(() => buildView(snapshot, mask, w.filter, w.groupBy, idField, newSet, changedSet), [snapshot, mask, w.filter, w.groupBy, idField, newSet, changedSet]);
   const rows = useMemo(() => {
@@ -206,7 +215,7 @@ export function TableTile({ w, newIds, changedIds, comparedTo }: { w: TableWidge
                         const numeric = c.type === "number" || c.type === "date";
                         const listy = c.role === "text" || (typeof v === "string" && v.includes(", "));
                         return (
-                          <td key={c.id} className={`align-top px-3 py-[5px] ${numeric ? "num text-right text-ink" : "text-ink-2"} ${c.role === "id" ? "num text-ink" : ""} ${listy ? "max-w-[360px]" : "whitespace-nowrap"}`}>
+                          <td key={c.id} className={`align-top px-3 py-[5px] ${numeric ? "num text-right text-ink" : "text-ink-2"} ${c.role === "id" ? "num text-ink" : ""} ${w.wrap?.includes(c.id) ? "min-w-[120px] max-w-[190px]" : listy ? "max-w-[360px]" : "whitespace-nowrap"}`}>
                             {cell(c, v, i)}
                           </td>
                         );

@@ -232,10 +232,15 @@ body {
 .v4-chip { background: var(--bg-elev); color: var(--ink-2); }
 .v4-chip-on { background: var(--accent); color: var(--accent-ink); }
 [data-ui="v4"] .tile { background: var(--bg-elev); border: 0; border-radius: 26px; box-shadow: var(--v4-card-shadow); transition: box-shadow 200ms ease, transform 200ms ease; }
+/* A row of cards sits on the page without a frame of its own. */
+[data-ui="v4"] .tile:has(> div > .cards-row) { background: transparent; box-shadow: none; border-radius: 0; }
 [data-ui="v4"] .tile:hover { box-shadow: var(--v4-card-shadow), 0 0 0 1px var(--line-strong); }
+[data-ui="v4"] .tile:has(> div > .cards-row):hover { box-shadow: none; }
 [data-ui="v4"] .tile > header { padding: 14px 20px 2px; min-height: 44px; }
 [data-ui="v4"] .tile > header + div.px-3\.5 { padding-left: 20px; padding-right: 20px; padding-bottom: 16px; }
 [data-ui="v4"] .label-strong { font-size: 16px; font-weight: 700; }
+[data-ui="v4"] .kpi-sub { flex-direction: column; align-items: flex-start; gap: 1px; font-size: 13.5px; }
+[data-ui="v4"] .kpi-sub > span { max-width: 100%; white-space: normal; line-height: 1.25; }
 [data-ui="v4"] .kpi-value { font-size: 36px; letter-spacing: -0.03em; }
 [data-ui="v4"] .btn { border-radius: 999px; background: var(--bg-elev); border-color: var(--line); color: var(--ink); font-weight: 600; }
 [data-ui="v4"] .btn:hover { background: var(--bg-hover); }

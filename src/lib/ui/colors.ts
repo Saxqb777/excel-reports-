@@ -11,6 +11,10 @@ export function statusTone(value: string): Tone {
   const v = value.toLowerCase();
   if (/^invoiced$/.test(v)) return "pos";
   if (/^agreed rate/.test(v)) return "warn";
+  if (/^matches$/.test(v)) return "pos";
+  if (/^not on the sheet$/.test(v)) return "neutral";
+  if (/^(on the way|newer rows counted|explained above)$/.test(v)) return "accent";
+  if (/^not loaded yet$/.test(v)) return "warn";
   if (/^no cost recorded/.test(v)) return "neutral";
   if (/^(po issued)$/.test(v)) return "pos";
   if (/^(po pending|waiting for po)$/.test(v)) return "warn";

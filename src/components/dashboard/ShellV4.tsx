@@ -76,8 +76,8 @@ export function ShellV4({ theme, name, description, pages, activePage, onPage, u
     const on = p.id === activePage;
     return (
       <button key={p.id} type="button" onClick={() => onPage(p.id)} aria-current={on ? "page" : undefined}
-        className={`v4-nav flex h-10 w-full items-center gap-3 rounded-[12px] px-3 text-left text-[14.5px] font-semibold ${on ? "v4-nav-on" : ""}`}>
-        <PageIcon title={p.title} on={on} size={17} />
+        className={`v4-nav flex h-9 w-full shrink-0 items-center gap-3 rounded-[12px] px-3 text-left text-[14.5px] font-semibold ${on ? "v4-nav-on" : ""}`}>
+        <PageIcon title={p.title} on={false} size={17} />
         <span className="min-w-0 truncate">{p.title}</span>
       </button>
     );
@@ -88,20 +88,22 @@ export function ShellV4({ theme, name, description, pages, activePage, onPage, u
       <aside className="v4-side sticky top-4 z-[40] hidden h-[calc(100vh-2rem)] w-[236px] shrink-0 flex-col rounded-[28px] px-4 py-5 lg:flex" aria-label="Pages">
         {homeHref ? <Link href={homeHref} className="flex items-center gap-3 px-1" title="Reports and analytics">{mark}<span className="truncate-2 text-[15.5px] font-bold leading-tight text-ink">{name}</span></Link>
           : <div className="flex items-center gap-3 px-1">{mark}<span className="truncate-2 text-[15.5px] font-bold leading-tight text-ink">{name}</span></div>}
-        <nav className="mt-7 flex flex-col gap-1" aria-label="Report pages">{story.map(navButton)}{loose.map(navButton)}</nav>
+        <div className="-mx-1 mt-5 min-h-0 flex-1 overflow-y-auto px-1 [scrollbar-width:thin]">
+        <nav className="flex flex-col gap-0.5" aria-label="Report pages">{story.map(navButton)}{loose.map(navButton)}</nav>
         {unitGroups.map((g) => (
           <div key={g.unit}>
-            <div className="mt-6 flex items-center gap-2 px-3 pb-1.5 text-[11.5px] font-bold uppercase tracking-[0.08em] text-ink-4"><span className="h-2 w-2 rounded-full" style={{ background: g.color }} />{g.unit}</div>
-            <nav className="flex flex-col gap-1" aria-label={`${g.unit} pages`}>{g.pages.map(navButton)}</nav>
+            <div className="mt-4 flex items-center gap-2 px-3 pb-1 text-[11.5px] font-bold uppercase tracking-[0.08em] text-ink-4"><span className="h-2 w-2 rounded-full" style={{ background: g.color }} />{g.unit}</div>
+            <nav className="flex flex-col gap-0.5" aria-label={`${g.unit} pages`}>{g.pages.map(navButton)}</nav>
           </div>
         ))}
         {data.length > 0 && (
           <>
-            <div className="mt-7 px-3 pb-1.5 text-[11.5px] font-bold uppercase tracking-[0.08em] text-ink-4">Data</div>
-            <nav className="flex flex-col gap-1" aria-label="Data pages">{data.map(navButton)}</nav>
+            <div className="mt-4 px-3 pb-1 text-[11.5px] font-bold uppercase tracking-[0.08em] text-ink-4">Data</div>
+            <nav className="flex flex-col gap-0.5" aria-label="Data pages">{data.map(navButton)}</nav>
           </>
         )}
-        <div className="mt-auto space-y-3 px-1 pt-4">
+        </div>
+        <div className="shrink-0 space-y-3 px-1 pt-3">
           {upload && <div className="num text-[12.5px] leading-snug text-ink-3">Version {upload.versionNo}<br />Updated {formatDateTime(upload.uploadedAt)}</div>}
           <ThemeToggle defaultMode={theme.mode} scope={scope} />
         </div>
