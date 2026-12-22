@@ -309,10 +309,10 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
       const newParts = m.newFees.map((f) => ({ f, v: num(c(f.header)) }));
       const hasFees = oldParts.some((p) => p.v !== null) || newParts.some((p) => p.v !== null);
       const stated = num(c(m.cols.savings));
-      // A fee typed as text ("x") next to an empty Savings cell: the sheet counts no saving, so neither does the dashboard.
+      // A fee typed as text ("x") breaks the row's Savings formula: it counts as 0, as the owner's corrected sheet does, and is noted.
       const noFee = stated === null ? [...oldParts, ...newParts].find((p) => p.v === null && text(c(p.f.header)) !== null) : undefined;
-      const oldFee = noFee ? null : hasFees ? oldParts.reduce((a, p) => a + (p.v ?? 0), 0) : null;
-      const newFee = noFee ? null : hasFees ? newParts.reduce((a, p) => a + (p.v ?? 0), 0) : null;
+      const oldFee = hasFees ? oldParts.reduce((a, p) => a + (p.v ?? 0), 0) : null;
+      const newFee = hasFees ? newParts.reduce((a, p) => a + (p.v ?? 0), 0) : null;
       if (stated === null && !hasFees) return;
       const savings = stated ?? (oldFee ?? 0) - (newFee ?? 0);
       res.rows++;
@@ -361,13 +361,13 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
         res.dupOn.set(sheetName, (res.dupOn.get(sheetName) ?? 0) + 1);
       } else {
         res.counted++; res.countedSavings += savings; res.dateFixes += notes.length;
-        if (savings === 0 && !noFee) res.zeroRows++;
+        if (savings === 0) res.zeroRows++;
         // A date in a later month than the row's Month column (rows dated 1–4 Dec typed under November): the row is
         // counted in the Month column's month, and the reconciliation says so.
         if (date !== null && month !== null && date >= Date.UTC(new Date(month).getUTCFullYear(), new Date(month).getUTCMonth() + 1, 1)) { res.lateRows++; res.lateMax = Math.max(res.lateMax ?? 0, date); }
         const byComp = fees.get(stream) ?? new Map();
         fees.set(stream, byComp);
-        const comps = new Set(noFee ? [] : [...oldParts, ...newParts].map((p) => p.f.component));
+        const comps = new Set([...oldParts, ...newParts].map((p) => p.f.component));
         for (const comp of comps) {
           const o = oldParts.filter((p) => p.f.component === comp).reduce((a, p) => a + (p.v ?? 0), 0);
           const nw = newParts.filter((p) => p.f.component === comp).reduce((a, p) => a + (p.v ?? 0), 0);
@@ -378,7 +378,7 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
         }
       }
 
-      if (noFee) notes.push({ field: noFee.f.header, from: text(c(noFee.f.header)) ?? "", to: "no saving counted", reason: "The fee is typed as text and the Savings cell is empty, so the sheet counts nothing for this row" });
+      if (noFee) notes.push({ field: noFee.f.header, from: text(c(noFee.f.header)) ?? "", to: "0", reason: "The fee is typed as text, which breaks the Savings formula on this row; counted as no fee, so the saving is the old fee" });
       const cells: Record<string, RawCell> = {
         [H.line]: `${m.prefix}-${r.row}`, [H.stream]: stream, [H.source]: m.label, [H.sheetRow]: String(r.row),
         [H.date]: date === null ? null : new Date(date).toISOString(), [H.month]: month === null ? null : new Date(month).toISOString(),
