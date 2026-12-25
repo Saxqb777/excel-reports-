@@ -10,6 +10,9 @@ export const seqVar = (step: number) => `var(--seq-${Math.max(1, Math.min(7, ste
 export function statusTone(value: string): Tone {
   const v = value.toLowerCase();
   if (/^invoiced$/.test(v)) return "pos";
+  if (/^counted$/.test(v)) return "pos";
+  if (/^already counted/.test(v)) return "neutral";
+  if (/^forecast,/.test(v)) return "warn";
   if (/^agreed rate/.test(v)) return "warn";
   if (/^matches$/.test(v)) return "pos";
   if (/^not on the sheet$/.test(v)) return "neutral";

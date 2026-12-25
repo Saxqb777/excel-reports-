@@ -194,7 +194,7 @@ export function TableTile({ w, newIds, changedIds, comparedTo }: { w: TableWidge
             {pageRows.map((i) => {
               const isNew = view.isNew(i), isChanged = view.isChanged(i);
               const note = noteOf(i);
-              const idCol = cols.find((c) => c.role === "id") ?? (w.groupBy ? cols.find((c) => c.id === w.groupBy) : undefined);
+              const idCol = cols.find((c) => c.role === "id") ?? (w.groupBy ? cols.find((c) => c.id === w.groupBy) : cols[0]?.role === "dimension" && cols[0].id !== w.statusField ? cols[0] : undefined);
               const textCols = cols.filter((c) => c.role === "text");
               const statusCol = cols.find((c) => c.id === w.statusField);
               const emphCol = cols.find((c) => c.id === w.emphasisField);

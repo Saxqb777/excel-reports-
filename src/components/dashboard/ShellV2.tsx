@@ -117,6 +117,7 @@ export function PageIcon({ title, on, size = 16 }: { title: string; on: boolean;
   if (/^sea/.test(t)) return <svg {...common}><path d="M2 10.5h12l-1.6 3H3.6z" /><path d="M4 10.5V7h8v3.5" /><path d="M7 7V4h3v3" /></svg>;
   if (/spare|in-house/.test(t)) return <svg {...common}><path d="M10.5 2.5a3 3 0 0 0-3.4 4L2.5 11a1.4 1.4 0 0 0 2 2l4.5-4.6a3 3 0 0 0 4-3.4l-1.8 1.8-1.7-.5-.5-1.7z" /></svg>;
   if (/freight|waiver/.test(t)) return <svg {...common}><path d="M2 4.5h12v7H2z" /><path d="M5 4.5v7M8 4.5v7M11 4.5v7" /></svg>;
+  if (/^other savings/.test(t)) return <svg {...common}><circle cx="8" cy="8" r="6" /><path d="M8 5v6M5 8h6" /></svg>;
   if (/^import savings/.test(t)) return <svg {...common}><path d="M8 2v7M5 6.5L8 9.5l3-3" /><path d="M2.5 11v2.5h11V11" /></svg>;
   if (/overview|executive|summary/.test(t)) return <svg {...common}><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>;
   if (/month|time|timing|trend/.test(t)) return <svg {...common}><rect x="2" y="3" width="12" height="11" rx="1.5" /><path d="M2 7h12M5 1.5v3M11 1.5v3" /></svg>;

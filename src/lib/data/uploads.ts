@@ -115,7 +115,7 @@ export function mergeByMonth(current: RawRow[], incoming: RawRow[], cadence: Cad
  * replaces only the rows of the units it holds; the other units' rows are kept. Rows stored before the project had
  * units carry no unit and belong to `default`.
  */
-export interface UnitMerge { header: string; default: string }
+export interface UnitMerge { header: string; default: string; /** Rows with this value come from their own file: they are replaced only by that file, never by the unit's workbook. */ apart?: { header: string; value: string } }
 export function unitMergeOf(settings: Record<string, unknown> | undefined): UnitMerge | null {
   const u = settings?.unitMerge as Partial<UnitMerge> | undefined;
   return u && typeof u.header === "string" && typeof u.default === "string" ? (u as UnitMerge) : null;
@@ -123,10 +123,12 @@ export function unitMergeOf(settings: Record<string, unknown> | undefined): Unit
 /** What a unit upload did: the units the file brought and the units kept from the version before. */
 export interface UnitMergeInfo { units: string[]; kept: string[]; rows: number; previousRows: number }
 const unitOf = (cells: Record<string, RawCell>, um: UnitMerge) => { const v = cells[um.header]; return typeof v === "string" && v.trim() ? v.trim() : um.default; };
+/** What a file replaces: a unit, or a unit's apart rows. */
+const partOf = (cells: Record<string, RawCell>, um: UnitMerge) => (um.apart && cells[um.apart.header] === um.apart.value ? `${unitOf(cells, um)} · ${um.apart.value.toLowerCase()}` : unitOf(cells, um));
 export function mergeByUnit(current: RawRow[], incoming: RawRow[], um: UnitMerge): { rows: RawRow[]; info: UnitMergeInfo } {
-  const units = [...new Set(incoming.map((r) => unitOf(r.cells, um)))];
-  const kept = current.filter((r) => !units.includes(unitOf(r.cells, um))).map((r) => ({ ...r, cells: { ...r.cells, [um.header]: unitOf(r.cells, um) } }));
-  const keptUnits = [...new Set(kept.map((r) => unitOf(r.cells, um)))];
+  const units = [...new Set(incoming.map((r) => partOf(r.cells, um)))];
+  const kept = current.filter((r) => !units.includes(partOf(r.cells, um))).map((r) => ({ ...r, cells: { ...r.cells, [um.header]: unitOf(r.cells, um) } }));
+  const keptUnits = [...new Set(kept.map((r) => partOf(r.cells, um)))];
   // Kept units first in the order they were stored, then the file's rows.
   const rows = [...kept, ...incoming].map((r, i) => ({ row: i + 2, cells: r.cells }));
   return { rows, info: { units, kept: keptUnits, rows: rows.length, previousRows: current.length } };
@@ -134,8 +136,9 @@ export function mergeByUnit(current: RawRow[], incoming: RawRow[], um: UnitMerge
 /** Secondary sheets merged the same way: rows tagged with a unit the file brings are replaced, the others kept. */
 export function mergeAuxByUnit(previous: Record<string, AuxSheet> | null | undefined, next: Record<string, AuxSheet>, units: string[], um: UnitMerge): Record<string, AuxSheet> {
   const out: Record<string, AuxSheet> = { ...next };
+  const part = (r: Record<string, unknown>) => { const u = typeof r.unit === "string" && r.unit ? r.unit : um.default; return typeof r.part === "string" ? `${u} · ${r.part.toLowerCase()}` : u; };
   for (const [id, prev] of Object.entries(previous ?? {})) {
-    const keep = prev.rows.filter((r) => !units.includes(typeof r.unit === "string" && r.unit ? r.unit : um.default)).map((r) => ({ ...r, unit: typeof r.unit === "string" && r.unit ? r.unit : um.default }));
+    const keep = prev.rows.filter((r) => !units.includes(part(r))).map((r) => ({ ...r, unit: typeof r.unit === "string" && r.unit ? r.unit : um.default }));
     if (!keep.length) continue;
     const cur = out[id];
     const columns = cur?.columns ?? (prev.columns.some((c) => c.id === "unit") ? prev.columns : [{ id: "unit", label: "Unit", type: "string" as const }, ...prev.columns]);

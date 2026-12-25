@@ -80,6 +80,13 @@ export function readAafbFreight(wb: ParsedWorkbook): AafbFreight | null {
     if (/^(grand )?total/i.test(name)) { total = saving; continue; }
     claims.push({ name, original: num(r.cells[c.old]), paid: num(r.cells[c.paid]), saving, remark: c.rem ? text(r.cells[c.rem]) : null, row: r.row });
   }
+  // The CMA waiver is left out of the report (owner's decision, 24 Dec 2026), also when a new file still lists it.
+  const dropped = claims.filter((cl) => /^cma\b/i.test(cl.name));
+  if (dropped.length) {
+    const amount = dropped.reduce((a, cl) => a + cl.saving, 0);
+    claims.splice(0, claims.length, ...claims.filter((cl) => !dropped.includes(cl)));
+    if (total !== null) total = r2(total - amount);
+  }
   if (!claims.length) return null;
   const roadTab = wb.sheets.find(isRoadTab), seaTab = wb.sheets.find(isSeaTab), dump = wb.sheets.find(isShipmentDump);
   const rows: FreightRow[] = [], lines: FreightLine[] = [], tabs: AafbFreight["tabs"] = [];
@@ -163,7 +170,7 @@ export function readAafbFreight(wb: ParsedWorkbook): AafbFreight | null {
       }
     }
     const waiver = /waiver/i.test(cl.remark ?? "");
-    const who = /^cma\b/i.test(cl.name) ? "CMA CGM" : cl.name;
+    const who = cl.name;
     const goods = /machine/i.test(cl.remark ?? "") ? "Machinery" : null;
     push("single", [single(cl, `${who} ${waiver ? "charges waived" : "cost recovery"}`, `${who} original bill`, waiver ? "After the waiver" : "After the recovery", { partner: who, commodity: goods, country: /germany/i.test(cl.remark ?? "") ? "Germany" : null })],
       `${cl.remark ? `${cl.remark.replace(/\.$/, "")}. ` : ""}No invoice, credit note or date for it in the workbook.`);
@@ -171,7 +178,7 @@ export function readAafbFreight(wb: ParsedWorkbook): AafbFreight | null {
 
   // How each supporting tab was used.
   const singles = lines.filter((l) => l.kind === "single" || l.kind === "credit");
-  if (singles.length) tabs.push({ sheet: claimsName, rows: claims.length, saving: r2(claims.reduce((a, x) => a + x.saving, 0)), counted: rows.filter((x) => x.source === claimsName).length, countedSaving: r2(rows.filter((x) => x.source === claimsName).reduce((a, x) => a + x.saving, 0)), note: "The savings sheet. Only what has no rows of its own elsewhere is counted from it; every other line is counted from the sheet behind it, so nothing is counted twice." });
+  if (singles.length) tabs.push({ sheet: claimsName, rows: claims.length, saving: r2(claims.reduce((a, x) => a + x.saving, 0)), counted: rows.filter((x) => x.source === claimsName).length, countedSaving: r2(rows.filter((x) => x.source === claimsName).reduce((a, x) => a + x.saving, 0)), note: "The savings sheet. Only what has no rows of its own elsewhere is counted from it; every other line is counted from the sheet behind it, so nothing is counted twice." + (dropped.length ? ` The CMA line (${fmt(dropped.reduce((a, cl) => a + cl.saving, 0))}) is left out and not shown here.` : "") });
   if (road.length) { const s = r2(road.reduce((a, x) => a + x.saving, 0)); tabs.push({ sheet: tidyName(cleanText(roadTab!.name)), rows: road.length, saving: s, counted: road.length, countedSaving: s, note: roadNote }); }
   if (sea.length) { const s = r2(sea.reduce((a, x) => a + x.saving, 0)); tabs.push({ sheet: tidyName(cleanText(seaTab!.name)), rows: sea.length, saving: s, counted: sea.length, countedSaving: s, note: `Rates in USD, shown in AED at ${USD_AED}, as the savings sheet does.` }); }
   if (dump) {

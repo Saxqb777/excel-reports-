@@ -276,6 +276,7 @@ body {
 .hero-trend-area { fill: rgba(255, 255, 255, 0.16) !important; }
 .hero-trend-line { stroke: #ffffff !important; }
 .solid-card { --tone: var(--accent); background: linear-gradient(160deg, color-mix(in oklab, var(--tone) 16%, var(--bg-elev, #fff)), color-mix(in oklab, var(--tone) 6%, var(--bg-elev, #fff))); color: var(--ink); box-shadow: var(--v4-card-shadow, none), inset 0 0 0 1px color-mix(in oklab, var(--tone) 22%, transparent); transition: transform 180ms ease, opacity 180ms ease; }
+.solid-card-muted { background: transparent; box-shadow: none; outline: 1.5px dashed color-mix(in oklab, var(--tone) 55%, transparent); outline-offset: -1.5px; }
 .solid-card:not(:disabled):hover { transform: translateY(-2px); }
 .solid-card-on { box-shadow: 0 0 0 2px var(--tone), var(--v4-card-shadow, none); }
 .solid-card .solid-sub { color: var(--ink-3); }
