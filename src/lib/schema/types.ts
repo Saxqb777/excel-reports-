@@ -26,6 +26,8 @@ export type DerivedSpec =
   | { kind: "keyword"; from: string[]; rules: { value: string; match: string[] }[]; fallback: string | null }
   | { kind: "laneType"; origin: string; destination: string; home: string[] }
   | { kind: "coalesce"; fields: string[] }
+  /** Several fields as one text ("GT Line · India"); empty when the first field is empty. */
+  | { kind: "join"; fields: string[]; sep: string }
   | { kind: "bucket"; from: string; edges: number[]; labels: string[] }
   | { kind: "period"; from: string; unit: "week" | "month" }
   /** How many of `fields` are not marked done (empty counts as not done). */

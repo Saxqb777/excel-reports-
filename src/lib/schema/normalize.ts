@@ -199,6 +199,9 @@ export function buildSnapshot(schema: SchemaMap, sheet: ParsedSheet, opts: Build
     } else if (spec.kind === "coalesce") {
       const cols = spec.fields.map(getCol);
       for (let i = 0; i < n; i++) out[i] = cols.map((c) => c[i]).find((v) => v !== null) ?? null;
+    } else if (spec.kind === "join") {
+      const cols = spec.fields.map(getCol);
+      for (let i = 0; i < n; i++) out[i] = cols[0][i] === null ? null : cols.map((c) => c[i] ?? "Not set").join(spec.sep);
     } else if (spec.kind === "bucket") {
       const a = getCol(spec.from);
       for (let i = 0; i < n; i++) {
@@ -403,6 +406,7 @@ function topoOrder(derived: Field[]): Field[] {
       case "keyword": return s.from;
       case "laneType": return [s.origin, s.destination];
       case "coalesce": return s.fields;
+      case "join": return s.fields;
       case "bucket": return [s.from];
       case "period": return [s.from];
       case "pendingCount": return s.fields;

@@ -869,6 +869,7 @@ export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaM
   const waited = { kind: "case" as const, cases: [{ when: { and: [{ field: "stream", op: "eq" as const, value: STREAMS.alfoah }, { field: "wait_raw", op: "gte" as const, value: 0 }] }, from: "wait_raw" }], fallback: null };
   fields.push({ ...days, id: "wait_days", label: "Loading to sailing", format: "days", aggregate: "avg", derived: waited });
   fields.push({ ...days, id: "wait_max", label: "Longest wait", format: "days", aggregate: "max", derived: waited });
+  fields.push({ id: "line_country", label: "Shipping line and country", source: null, type: "string", role: "dimension", hidden: true, derived: { kind: "join", fields: ["carrier", "country"], sep: " · " } });
   // The typed status says less than the dates do (Planned or In transit for a container whose arrival date has passed).
   fields.push({ id: "saving_per", label: "Saving per container (AED)", source: null, type: "number", role: "measure", format: "currency", currency: CURRENCY, aggregate: "avg", hidden: true, noAnomalies: true, derived: { kind: "case", cases: [{ when: { field: "stream", op: "eq", value: STREAMS.bmb }, from: "savings" }], fallback: null } });
   fields.push({ id: "status_behind", label: "Typed status behind the dates", source: null, type: "string", role: "dimension", derived: { kind: "case", cases: [
@@ -1148,7 +1149,7 @@ export function savingsLayout(): Layout {
     quarterBar("ash_q", SHIP), quarterTable("ash_q_tbl", SHIP, "Containers", { wait_days: "Loading to sailing" }), quarterCountries("ash_q_cty", SHIP),
     { id: "ash_wait", type: "kpi", title: "Loading to sailing", metric: inDays("wait_days", SHIP), good: "down", secondary: { metric: inDays("wait_days", SHIP, "max"), label: "the longest wait" } },
     { id: "ash_wait_q", type: "bar", title: "Loading to sailing by quarter", subtitle: "Days waiting before sailing", dimension: "quarter", metric: inDays("wait_days", SHIP), filter: and(SHIP, { field: "wait_days", op: "notNull" }), sort: "date", colorBy: "single", orientation: "vertical", share: false },
-    { type: "table", id: "ash_wait_line", bare: true, title: "Loading to sailing by shipping line", subtitle: "Days waiting before sailing, then days at sea", labels: { carrier: "Shipping line", tr_n: "Containers", wait_days: "Loading to sailing", wait_max: "Longest wait", tr_avg: "Average transit" }, filter: and(SHIP, { field: "wait_days", op: "notNull" }), groupBy: "carrier", columns: ["carrier", "tr_n", "wait_days", "wait_max", "tr_avg"], sort: { field: "tr_n", dir: "desc" }, rowLabel: "shipping lines", pageSize: 20 },
+    { type: "table", id: "ash_wait_line", bare: true, title: "Loading to sailing by shipping line and country", subtitle: "Days waiting before sailing, then days at sea", labels: { carrier: "Shipping line", country: "Country", tr_n: "Containers", wait_days: "Loading to sailing", wait_max: "Longest wait", tr_avg: "Average transit" }, filter: and(SHIP, { field: "wait_days", op: "notNull" }), groupBy: "line_country", columns: ["carrier", "country", "tr_n", "wait_days", "wait_max", "tr_avg"], sort: { field: "line_country", dir: "asc" }, rowLabel: "line and country pairs", pageSize: 60 },
     { id: "ash_m_cont", type: "bar", title: "Containers every month", subtitle: "By loading month", dimension: "month_label", metric: conts(SHIP), filter: SHIP, sort: "date", colorBy: "single", orientation: "vertical" },
     { id: "ash_m_ton", type: "bar", title: "Tonnage every month", subtitle: "Tonnes, by loading month", dimension: "month_label", metric: tonnes(SHIP), filter: SHIP, sort: "date", colorBy: "single", orientation: "vertical" },
     { type: "table", id: "ash_months", bare: true, labels: SHIP_LABELS, title: "Month by month", subtitle: "Containers, tonnage, transit and margin by loading month", filter: SHIP, groupBy: "month_label", columns: ["month_label", "containers", "weight_t", "cost_per_t", "transit_days", "late", "margin_aed"], sort: { field: "loading_date", dir: "asc" }, rowLabel: "months", pageSize: 13 },
@@ -1176,7 +1177,7 @@ export function savingsLayout(): Layout {
     { i: "ash_behind", x: 0, y: 97, w: 12, h: 12 },
   ]), unit: ALFOAH_UNIT };
   ship.grid = withRow(withRow(ship.grid, 3, 7, [{ i: "ash_q", x: 0, w: 5 }, { i: "ash_q_tbl", x: 5, w: 7 }]), 10, 17, [{ i: "ash_q_cty", x: 0, w: 12 }]);
-  ship.grid = withRow(ship.grid, 10, 10, [{ i: "ash_wait_q", x: 0, w: 5 }, { i: "ash_wait_line", x: 5, w: 7 }]);
+  ship.grid = withRow(withRow(ship.grid, 10, 17, [{ i: "ash_wait_line", x: 0, w: 12 }]), 10, 7, [{ i: "ash_wait_q", x: 0, w: 12 }]);
   // BMB shipments & transit: the same reading as Al Foah's, on BMB's export containers.
   const BS = BMBX;
   const B_ARR = and(BMBX, { field: "where_now", op: "eq", value: "Arrived" });
