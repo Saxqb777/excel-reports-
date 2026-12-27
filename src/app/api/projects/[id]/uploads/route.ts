@@ -6,7 +6,8 @@ import { hasUpdateAccess, lockedResponse, viewGuard } from "@/lib/share/auth";
 import { incomingPrefix, readBlobBuffer, type StoredFile } from "@/lib/storage/files";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// A unit upload reads and rewrites every row of the dashboard (thousands of lines over HTTP): 60 s was not enough once four units were in.
+export const maxDuration = 300;
 
 export async function GET(_req: NextRequest, ctx: RouteContext<"/api/projects/[id]/uploads">) {
   const { id } = await ctx.params;

@@ -155,7 +155,11 @@ async function currentRows(project: ProjectSummary): Promise<RawRow[]> {
 
 export async function addUpload(input: AddUploadInput): Promise<AddUploadResult> {
   const { project } = input;
+  // Phase timings in the function log: when an upload is slow, they say which step it was.
+  let mark = Date.now();
+  const lap = (step: string) => { const now = Date.now(); console.log(`[upload ${project.id}] ${step}: ${now - mark} ms`); mark = now; };
   const workbook = await readWorkbook(input.buffer, input.fileName);
+  lap("read workbook");
   let sheet = pickSheet(project.schemaMap, workbook);
   // Monthly projects: the file must be the log the template prepares; its months are merged into the rows already there.
   const cadence = cadenceOf(project.settings);
@@ -176,6 +180,7 @@ export async function addUpload(input: AddUploadInput): Promise<AddUploadResult>
     const merged = mergeByUnit(await currentRows(project), sheet.rows, unitMerge);
     units = merged.info;
     sheet = { ...sheet, rows: merged.rows, totalRowsInSheet: merged.rows.length + 1 };
+    lap(`merge units (${merged.rows.length} rows)`);
   }
   const diff = diffSchema(project.schemaMap, sheet);
   const payload = describeDiff(diff, sheet);
@@ -191,7 +196,9 @@ export async function addUpload(input: AddUploadInput): Promise<AddUploadResult>
   const versionNo = (last[0]?.v ?? 0) + 1;
   const uploadId = `upl_${nanoid(10)}`;
   const snapshot = { ...buildSnapshot(schemaMap, sheet, { uploadId, version: versionNo }), schemaHash: schemaHash(schemaMap) };
+  lap("build snapshot");
   const stored = input.stored ?? await storeFile(input.buffer, project.id, uploadId, input.fileName);
+  lap("store file");
   await db().insert(schema.uploads).values({
     id: uploadId, projectId: project.id, versionNo, fileName: input.fileName, fileSize: input.buffer.length, fileSha256: sha256(input.buffer),
     storageKind: stored.kind, storageRef: stored.ref, fileBytes: stored.bytes, uploadedBy: input.uploadedBy, sheetName: sheet.name,
@@ -203,8 +210,13 @@ export async function addUpload(input: AddUploadInput): Promise<AddUploadResult>
       return mergeAuxByUnit(prev[0]?.sheets as Record<string, AuxSheet> | null, next, units.units, unitMerge);
     })(),
   });
+  lap("insert upload");
   const rows = sheet.rows.map((r) => ({ uploadId, rowNo: r.row, cells: r.cells }));
-  for (let i = 0; i < rows.length; i += 500) await db().insert(schema.uploadRows).values(rows.slice(i, i + 500));
+  // Batches of 500 rows, four at a time.
+  const batches: (typeof rows)[] = [];
+  for (let i = 0; i < rows.length; i += 500) batches.push(rows.slice(i, i + 500));
+  for (let i = 0; i < batches.length; i += 4) await Promise.all(batches.slice(i, i + 4).map((b) => db().insert(schema.uploadRows).values(b)));
+  lap(`insert ${rows.length} rows`);
   await db().update(schema.projects).set({ currentUploadId: uploadId, updatedAt: new Date(), ...(schemaChanged ? { schemaMap } : {}), ...(layoutChanged ? { layout } : {}) }).where(eq(schema.projects.id, project.id));
   return { status: "created", uploadId, versionNo, rows: snapshot.n, excluded: snapshot.excluded.length, schemaChanged, diff: payload, ...(months ? { months } : {}), ...(units ? { units } : {}) };
 }
