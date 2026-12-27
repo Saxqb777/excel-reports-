@@ -996,8 +996,8 @@ export function savingsLayout(): Layout {
   // Al Ain Food headline (decision of its savings owner, relayed by the user): the cost before the change is added to its savings in the Total savings figure.
   const AAF_BEFORE: MetricSpec = { agg: "sum", field: "old_fee", format: "currency", currency: CURRENCY, decimals: 2, filter: and(AAFB, SAVED) };
   const overview = page("overview", "Overview", [
-    { id: "hero", type: "hero", title: "Total savings", metric: { ...sav(), decimals: 2 }, caption: "AED saved on logistics costs", aside: { metric: units(), label: "trucks and containers" }, progress: { metric: cut(), label: "of the old cost cut" }, trend: { dateField: "month", unit: "month" },
-      tiles: [{ label: AAFB_UNIT, metric: sav(AAFB), onClick: AAFB }, { label: BMB_UNIT, metric: sav(BMB), onClick: BMB }, { label: ALFOAH_UNIT, metric: sav(ALFU), onClick: ALFU }, { label: GRAND_MILLS_UNIT, metric: sav(GMU), onClick: GMU }] },
+    { id: "hero", type: "hero", title: "Total savings", metric: { ...sav(), decimals: 2, plus: AAF_BEFORE }, caption: "AED saved on logistics costs", aside: { metric: units(), label: "trucks and containers" }, progress: { metric: cut(), label: "of the old cost cut" }, trend: { dateField: "month", unit: "month" },
+      tiles: [{ label: AAFB_UNIT, metric: { ...sav(AAFB), plus: AAF_BEFORE }, onClick: AAFB }, { label: BMB_UNIT, metric: sav(BMB), onClick: BMB }, { label: ALFOAH_UNIT, metric: sav(ALFU), onClick: ALFU }, { label: GRAND_MILLS_UNIT, metric: sav(GMU), onClick: GMU }] },
     { id: "monthly", type: "bar", title: "Savings by month", subtitle: "AED by unit; waivers, one-off savings and Grand Mills have no month in the workbooks", dimension: "month_label", metric: sav(), filter: SAVED, stackBy: "team", sort: "date", colorBy: "categorical", orientation: "vertical" },
     { id: "insights", type: "insights", title: "What changed since the last update" },
     { id: "kpi_latest", type: "kpi", title: "Saved in the latest month", metric: sav(LATEST), good: "up", onClick: LATEST, secondary: { metric: cnt(and(LATEST, SAVED)), label: "lines, each unit's latest month" } },
