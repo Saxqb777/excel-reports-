@@ -1063,8 +1063,8 @@ export function savingsLayout(): Layout {
   ], [
     { i: "bmbi_hero", x: 0, y: 0, w: 5, h: 8 }, { i: "bmbi_month", x: 5, y: 0, w: 7, h: 8 },
     { i: "bmbi_supplier", x: 0, y: 8, w: 4, h: 8 }, { i: "bmbi_change", x: 4, y: 8, w: 4, h: 8 }, { i: "bmbi_origin", x: 8, y: 8, w: 4, h: 8 },
-    { i: "bmbi_cost", x: 0, y: 16, w: 3, h: 7 }, { i: "bmbi_line", x: 3, y: 16, w: 3, h: 7 }, { i: "bmbi_transit", x: 6, y: 16, w: 6, h: 7 },
-    { i: "bmbi_lines", x: 0, y: 23, w: 12, h: 13 },
+    { i: "bmbi_cost", x: 0, y: 16, w: 6, h: 6 }, { i: "bmbi_line", x: 6, y: 16, w: 6, h: 6 },
+    { i: "bmbi_transit", x: 0, y: 22, w: 12, h: 5 }, { i: "bmbi_lines", x: 0, y: 27, w: 12, h: 13 },
   ]), unit: BMB_UNIT };
 
   const alfoah = { ...page("alfoah", "Export freight margin", [
