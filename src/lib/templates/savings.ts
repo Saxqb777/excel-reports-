@@ -930,7 +930,7 @@ export function savingsLayout(): Layout {
   const grandMills = { ...page("gm_port", "Port clearance", [
     { id: "gm_hero", type: "hero", title: "Grand Mills clearance savings", metric: { ...sav(GM), decimals: 2 }, caption: "AED saved by clearing at Khalifa Port instead of Khor Fakkan", aside: { metric: GM_SHIP, label: "shipments" }, progress: { metric: cut(GM), label: "of the old cost cut" },
       tiles: [{ label: "Cost through Khor Fakkan", metric: fee("old_fee", GM) }, { label: "Cost through Khalifa Port", metric: fee("new_fee", GM) }] },
-    { id: "gm_bar", type: "bar", title: "Where it comes from", subtitle: "AED by cost", dimension: "initiative", metric: sav(GM), filter: GM, sort: "value", colorBy: "single", orientation: "horizontal" },
+    { id: "gm_bar", type: "bar", title: "Where it comes from", subtitle: "AED by cost; a cost that went up shows as a minus", dimension: "initiative", metric: sav(GM), filter: GM, sort: "value", colorBy: "single", orientation: "horizontal", share: false },
     { id: "gm_per", type: "kpi", title: "Saved per shipment", metric: typed(GM), good: "up", secondary: { metric: GM_SHIP, label: "shipments" } },
     { id: "gm_units", type: "kpi", title: "Containers cleared", metric: units(GM), good: "none", secondary: { metric: { agg: "ratio", field: "savings", over: "units", format: "currency", currency: CURRENCY, filter: GM }, label: "saved per container" } },
     { id: "gm_cut", type: "kpi", title: "Cost cut", metric: cut(GM), good: "up", secondary: { metric: fee("new_fee", GM), label: "paid now" } },
@@ -940,8 +940,8 @@ export function savingsLayout(): Layout {
   ], [
     { i: "gm_hero", x: 0, y: 0, w: 5, h: 6 }, { i: "gm_bar", x: 5, y: 0, w: 7, h: 6 },
     { i: "gm_per", x: 0, y: 6, w: 4, h: 3 }, { i: "gm_units", x: 4, y: 6, w: 4, h: 3 }, { i: "gm_cut", x: 8, y: 6, w: 4, h: 3 },
-    { i: "gm_rates", x: 0, y: 9, w: 12, h: 5 },
-    { i: "gm_types", x: 0, y: 14, w: 7, h: 5 }, { i: "gm_note", x: 7, y: 14, w: 5, h: 5 },
+    { i: "gm_rates", x: 0, y: 9, w: 12, h: 6 },
+    { i: "gm_types", x: 0, y: 15, w: 7, h: 5 }, { i: "gm_note", x: 7, y: 15, w: 5, h: 5 },
   ]), unit: GRAND_MILLS_UNIT };
   const overview = page("overview", "Overview", [
     { id: "hero", type: "hero", title: "Total savings", metric: { ...sav(), decimals: 2 }, caption: "AED saved on logistics costs", aside: { metric: units(), label: "trucks and containers" }, progress: { metric: cut(), label: "of the old cost cut" }, trend: { dateField: "month", unit: "month" },
