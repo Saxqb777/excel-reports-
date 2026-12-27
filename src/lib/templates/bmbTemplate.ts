@@ -36,7 +36,11 @@ export interface BmbBl {
 export interface BmbImport {
   sheetRow?: number; date: number | null; type: string | null; ref: string | null; supplier: string | null; origin: string | null; port: string | null;
   mode: string | null; units: number | null; change: string | null; before: number | null; after: number | null; note: string | null;
+  /** The shipment behind the saving, as the Export tab has it: what the cost is for, the line, the dates. */
+  costType?: string | null; containerNos?: string | null; product?: string | null; pol?: string | null; carrier?: string | null;
+  sailing?: number | null; eta?: number | null; arrival?: number | null;
 }
+export const COST_TYPES = ["Freight", "Clearance", "Transport", "Port charges", "Demurrage and detention", "Documents", "Other"] as const;
 
 /** Transit as the template works it out: sailing → actual arrival, else revised ETA, else ETA; delay against the first ETA. */
 export function transitOf(b: Pick<BmbBl, "date" | "eta" | "etaRevised" | "arrival">, now = Date.now()) {
@@ -92,9 +96,11 @@ export const EXPORT_COLS = [
   ["Saving per container (USD)", "perContainer", "calc"], ["Saving (AED)", "savingAed", "calc"], ["Cost status", "status", "calc"], ["Notes", "note", "in"],
 ] as const;
 export const IMPORT_COLS = [
-  ["Date", "date", "in"], ["Saving type", "type", "in"], ["Shipment or BL", "ref", "in"], ["Supplier", "supplier", "in"], ["Origin country", "origin", "in"],
-  ["Port of arrival", "port", "in"], ["Mode", "mode", "in"], ["Containers or units", "units", "in"], ["What changed", "change", "in"],
-  ["Before (AED)", "before", "in"], ["After (AED)", "after", "in"], ["Saving (AED)", "saving", "calc"], ["Notes", "note", "in"],
+  ["Date", "date", "in"], ["Saving type", "type", "in"], ["Cost type", "costType", "in"], ["Shipment or BL", "ref", "in"], ["Container numbers", "containerNos", "in"],
+  ["Supplier", "supplier", "in"], ["Product", "product", "in"], ["Origin country", "origin", "in"], ["Port of loading", "pol", "in"], ["Port of arrival", "port", "in"],
+  ["Mode", "mode", "in"], ["Shipping line", "carrier", "in"], ["Containers or units", "units", "in"],
+  ["Sailing date", "sailing", "in"], ["ETA", "eta", "in"], ["Actual arrival", "arrival", "in"], ["Transit (days)", "transit", "calc"], ["Delay (days)", "delay", "calc"], ["Where it is now", "whereNow", "calc"],
+  ["What changed", "change", "in"], ["Before (AED)", "before", "in"], ["After (AED)", "after", "in"], ["Saving (AED)", "saving", "calc"], ["Notes", "note", "in"],
 ] as const;
 
 const keysOf = (sheet: ParsedSheet) => new Map(sheet.headers.map((h) => [hk(h), h]));
@@ -148,7 +154,9 @@ export function readTemplateImports(sheet: ParsedSheet): BmbImport[] {
     const before = num(g(r, "before")), after = num(g(r, "after"));
     if (before === null && after === null) continue;
     out.push({ sheetRow: r.row, date: toMs(g(r, "date")), type: text(g(r, "type")), ref: text(g(r, "ref")), supplier: text(g(r, "supplier")), origin: text(g(r, "origin")),
-      port: text(g(r, "port")), mode: text(g(r, "mode")), units: num(g(r, "units")), change: text(g(r, "change")), before, after, note: text(g(r, "note")) });
+      port: text(g(r, "port")), mode: text(g(r, "mode")), units: num(g(r, "units")), change: text(g(r, "change")), before, after, note: text(g(r, "note")),
+      costType: text(g(r, "costType")), containerNos: text(g(r, "containerNos")), product: text(g(r, "product")), pol: text(g(r, "pol")), carrier: text(g(r, "carrier")),
+      sailing: toMs(g(r, "sailing")), eta: toMs(g(r, "eta")), arrival: toMs(g(r, "arrival")) });
   }
   return out;
 }
@@ -194,12 +202,12 @@ export function blsToResult(bls: BmbBl[], sheetName: string): BmbResult {
 
 // ---------- the inputs, kept with the upload so the template can be rebuilt ----------
 
-const DATE_KEYS = new Set(["date", "eta", "etaRevised", "arrival"]);
+const DATE_KEYS = new Set(["date", "eta", "etaRevised", "arrival", "sailing"]);
 const iso = (t: number | null) => (t === null ? null : new Date(t).toISOString());
 export function inputAux(bls: BmbBl[], imports: BmbImport[]): AuxSheet {
   const rows: Record<string, ColumnValue>[] = [
     ...bls.map((b) => ({ unit: BMB_UNIT, kind: "export", ...Object.fromEntries(Object.entries(b).map(([k, v]) => [k, Array.isArray(v) ? v.join(", ") : typeof v === "boolean" ? (v ? "Yes" : "No") : DATE_KEYS.has(k) ? iso(v as number | null) : (v as ColumnValue) ?? null])) })),
-    ...imports.map((m) => ({ unit: BMB_UNIT, kind: "import", ...Object.fromEntries(Object.entries(m).map(([k, v]) => [k, k === "date" ? iso(v as number | null) : (v as ColumnValue) ?? null])) })),
+    ...imports.map((m) => ({ unit: BMB_UNIT, kind: "import", ...Object.fromEntries(Object.entries(m).map(([k, v]) => [k, DATE_KEYS.has(k) ? iso(v as number | null) : (v as ColumnValue) ?? null])) })),
   ];
   return { id: "bmb_input", label: "BMB template inputs", columns: [{ id: "kind", label: "Kind", type: "string" }, { id: "bl", label: "BL", type: "string" }], rows };
 }
@@ -216,6 +224,8 @@ export function fromInputAux(aux: AuxSheet | undefined): { bls: BmbBl[]; imports
     imports: rows.filter((r) => r.kind === "import").map((r) => ({
       sheetRow: n(r.sheetRow) ?? undefined, date: d(r.date), type: s(r.type), ref: s(r.ref), supplier: s(r.supplier), origin: s(r.origin), port: s(r.port), mode: s(r.mode),
       units: n(r.units), change: s(r.change), before: n(r.before), after: n(r.after), note: s(r.note),
+      costType: s(r.costType ?? null), containerNos: s(r.containerNos ?? null), product: s(r.product ?? null), pol: s(r.pol ?? null), carrier: s(r.carrier ?? null),
+      sailing: d(r.sailing ?? null), eta: d(r.eta ?? null), arrival: d(r.arrival ?? null),
     })),
   };
 }
@@ -265,7 +275,7 @@ export async function buildBmbTemplate(bls: BmbBl[], imports: BmbImport[], opts:
   const choice: Record<string, string[]> = {
     Customers: ["BMB America", "BMB Canada"], Destinations: dests, Ports: ["Fujairah", "Mersin", "Jebel Ali", "Khalifa Port"],
     Carriers: ["CMA CGM", "Hapag-Lloyd", "Turkon", "MSC", "Maersk"], Forwarders: ["Noatum", "Barsan", "None"], YesNo: ["Yes", "No"],
-    SavingTypes: [...SAVING_TYPES], Modes: ["Sea", "Air", "Road"],
+    SavingTypes: [...SAVING_TYPES], Modes: ["Sea", "Air", "Road"], CostTypes: [...COST_TYPES],
   };
   // Destinations column also lists each budget so a new lane only needs one row here.
   Object.entries(choice).forEach(([name, vals], i) => {
@@ -377,16 +387,16 @@ export async function buildBmbTemplate(bls: BmbBl[], imports: BmbImport[], opts:
   // ----- Import -----
   const ic = IMPORT_COLS;
   const I: Record<string, string> = {}; ic.forEach((c, i) => { I[c[1]] = colL(i + 1); });
-  const iw: Record<string, number> = { date: 12, type: 18, ref: 20, supplier: 22, origin: 15, port: 15, mode: 9, units: 11, change: 34, before: 14, after: 14, saving: 14, note: 40 };
+  const iw: Record<string, number> = { date: 12, type: 18, costType: 16, ref: 20, containerNos: 30, supplier: 22, product: 24, origin: 15, pol: 15, port: 15, mode: 9, carrier: 14, units: 11, sailing: 12, eta: 12, arrival: 12, transit: 10, delay: 10, whereNow: 15, change: 34, before: 14, after: 14, saving: 14, note: 40 };
   imp.columns = ic.map((c) => ({ width: iw[c[1]] ?? 14 }));
   imp.mergeCells(`A1:${colL(ic.length)}1`);
   imp.getCell("A1").value = "BMB import savings  ·  one row per shipment"; imp.getCell("A1").font = font({ size: 15, bold: true, color: { argb: C.headInk } }); imp.getCell("A1").fill = fill(C.green); imp.getRow(1).height = 30;
   imp.getCell("A1").alignment = { vertical: "middle", indent: 1 };
   imp.mergeCells(`A2:${colL(ic.length)}2`);
-  imp.getCell("A2").value = "Pick the saving type: \"Old vs new cost\" (the same work cost more before) or \"Quoted vs paid\" (paid less than quoted). Before and after are in AED; the saving works itself out.";
+  imp.getCell("A2").value = "Pick the saving type: \"Old vs new cost\" (the same work cost more before) or \"Quoted vs paid\" (paid less than quoted). Before and after are in AED; the saving works itself out. Navy headers = the shipment, teal = its dates (optional, they give the transit time), brown = the money, dark grey works itself out.";
   imp.getCell("A2").font = font({ color: { argb: C.ink3 }, italic: true }); imp.getRow(2).height = 20; imp.getCell("A2").alignment = { vertical: "middle", indent: 1, wrapText: true };
   imp.getRow(3).height = 6;
-  ic.forEach((c, i) => { const cell = imp.getCell(HEAD, i + 1); cell.value = c[0]; cell.font = font({ bold: true, color: { argb: C.headInk } }); cell.fill = fill(c[2] === "calc" ? "FF4B5563" : ["before", "after"].includes(c[1]) ? "FFB45309" : c[1] === "note" ? "FF6B7280" : C.head); cell.alignment = { wrapText: true, vertical: "middle", horizontal: "center" }; cell.border = box; });
+  ic.forEach((c, i) => { const cell = imp.getCell(HEAD, i + 1); cell.value = c[0]; cell.font = font({ bold: true, color: { argb: C.headInk } }); cell.fill = fill(c[2] === "calc" ? "FF4B5563" : ["before", "after"].includes(c[1]) ? "FFB45309" : ["sailing", "eta", "arrival"].includes(c[1]) ? "FF0F766E" : c[1] === "note" ? "FF6B7280" : C.head); cell.alignment = { wrapText: true, vertical: "middle", horizontal: "center" }; cell.border = box; });
   imp.getRow(HEAD).height = 34;
   imp.autoFilter = { from: { row: HEAD, column: 1 }, to: { row: HEAD, column: ic.length } };
   for (let i = 0; i < IMPORT_ROWS; i++) {
@@ -394,14 +404,25 @@ export async function buildBmbTemplate(bls: BmbBl[], imports: BmbImport[], opts:
     const set = (key: string, value: ExcelJS.CellValue, fmt?: string) => { const c = imp.getCell(`${I[key]}${r}`); c.value = value; if (fmt) c.numFmt = fmt; };
     if (m) {
       set("date", excelDate(m.date), "dd mmm yyyy"); set("type", m.type); set("ref", m.ref); set("supplier", m.supplier); set("origin", m.origin); set("port", m.port); set("mode", m.mode);
+      set("costType", m.costType ?? null); set("containerNos", m.containerNos ?? null); set("product", m.product ?? null); set("pol", m.pol ?? null); set("carrier", m.carrier ?? null);
+      set("sailing", excelDate(m.sailing ?? null), "dd mmm yyyy"); set("eta", excelDate(m.eta ?? null), "dd mmm yyyy"); set("arrival", excelDate(m.arrival ?? null), "dd mmm yyyy");
       set("units", m.units, "0"); set("change", m.change); set("before", m.before, "#,##0.00"); set("after", m.after, "#,##0.00"); set("note", m.note);
     }
+    {
+      // Transit as on the Export tab: sailing → actual arrival, else ETA; delay against the ETA.
+      const t = m && m.sailing != null ? transitOf({ date: m.sailing, eta: m.eta ?? null, etaRevised: null, arrival: m.arrival ?? null }) : null;
+      const arr = `IF(${I.arrival}${r}<>"",${I.arrival}${r},${I.eta}${r})`;
+      set("transit", { formula: `IF(OR(${I.sailing}${r}="",${arr}=""),"",${arr}-${I.sailing}${r})`, result: t?.transit ?? "" }, "0");
+      set("delay", { formula: `IF(OR(${I.eta}${r}="",${I.arrival}${r}=""),"",${I.arrival}${r}-${I.eta}${r})`, result: m && m.eta != null && m.arrival != null ? Math.round((m.arrival - m.eta) / 86400000) : "" }, "0;[Red]-0");
+      set("whereNow", { formula: `IF(${I.sailing}${r}="","",IF(${I.arrival}${r}<>"","Arrived",IF(AND(${arr}<>"",${arr}<=TODAY()),"Arrived",IF(${I.sailing}${r}<=TODAY(),"On the way","Not sailed yet"))))`, result: t?.where === "At sea" ? "On the way" : t?.where ?? "" });
+    }
     set("saving", { formula: `IF(AND(${I.before}${r}="",${I.after}${r}=""),"",N(${I.before}${r})-N(${I.after}${r}))`, result: m && (m.before !== null || m.after !== null) ? (m.before ?? 0) - (m.after ?? 0) : "" }, "#,##0.00;[Red]-#,##0.00");
-    ic.forEach((c, k) => { const cell = imp.getCell(r, k + 1); const calc = c[2] === "calc"; cell.font = font(calc ? { bold: true } : { color: { argb: C.input } }); cell.fill = fill(calc ? C.calcFill : i % 2 ? "FFFBFBFD" : C.inputFill); cell.border = box; cell.alignment = { vertical: "top", wrapText: c[1] === "change" || c[1] === "note" }; });
+    ic.forEach((c, k) => { const cell = imp.getCell(r, k + 1); const calc = c[2] === "calc"; cell.font = font(calc ? { bold: true } : { color: { argb: C.input } }); cell.fill = fill(calc ? C.calcFill : i % 2 ? "FFFBFBFD" : C.inputFill); cell.border = box; cell.alignment = { vertical: "top", wrapText: ["change", "note", "containerNos"].includes(c[1]) }; });
   }
   const ilast = r0 + IMPORT_ROWS - 1;
   dv(imp, I.type, ilast, list("SavingTypes", "Saving type")); dv(imp, I.mode, ilast, list("Modes", "Mode")); dv(imp, I.port, ilast, list("Ports", "Port"));
-  dv(imp, I.date, ilast, date("Date"));
+  dv(imp, I.date, ilast, date("Date")); dv(imp, I.sailing, ilast, date("Sailing date")); dv(imp, I.eta, ilast, date("ETA")); dv(imp, I.arrival, ilast, date("Actual arrival"));
+  dv(imp, I.costType, ilast, list("CostTypes", "Cost type")); dv(imp, I.carrier, ilast, list("Carriers", "Shipping line")); dv(imp, I.pol, ilast, list("Ports", "Port of loading"));
   dv(imp, I.before, ilast, money("Before", "Old vs new cost: what it cost before. Quoted vs paid: the quote. AED."));
   dv(imp, I.after, ilast, money("After", "Old vs new cost: what it costs now. Quoted vs paid: what was paid. AED."));
   imp.addConditionalFormatting({ ref: `${I.saving}${r0}:${I.saving}${ilast}`, rules: [{ type: "dataBar", priority: 1, cfvo: [{ type: "num", value: 0 }, { type: "max" }], color: { argb: "FF7FD1A8" } } as unknown as ExcelJS.ConditionalFormattingRule] });
@@ -476,7 +497,7 @@ export async function buildBmbTemplate(bls: BmbBl[], imports: BmbImport[], opts:
     ["Arrival dates", "Revised ETA: type it only when the carrier moves the date. Actual arrival: type it when the container lands. Transit, delay and where it is now then work themselves out."],
     ["2. Budget", "Fills itself for New York and Montreal from the Lists tab. Type a number only if this BL has another approved budget."],
     ["3. Costs", "Carrier invoices and Noatum in AED (without VAT), the documents charge, Insured Yes/No, and the forwarder (Barsan) invoice in USD. Add the invoice numbers once invoiced."],
-    ["4. Import tab", "One row per shipment with a saving: pick the saving type, then type before and after in AED."],
+    ["4. Import tab", "One row per shipment with a saving: pick the saving type and what the cost is for, then type before and after in AED. Shipping line, sailing date, ETA and actual arrival are optional; with them the dashboard shows the transit time."],
     ["5. Upload", "On the dashboard press Update data and choose this file. Only BMB is replaced; Al Ain Food stays as it is."],
     ["Good to know", "White cells with blue text = you type; grey cells work themselves out. The dashboard checks every figure again from what you typed, so keep the headers as they are."],
   ];

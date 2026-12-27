@@ -49,6 +49,8 @@ const H = {
   mode: "Shipping mode", shipUnits: "Containers or trucks shipped", portCharges: "Port and destination charges (AED)",
   // One-off savings: the amount as typed, whether or not it is counted.
   typed: "Amount on the sheet (AED)",
+  // BMB import savings: the line that carried the shipment and what the cost is for.
+  shipLine: "Shipping line", costType: "Cost type",
 } as const;
 /** The business unit of the AAFB logistics team's savings report. */
 export const AAFB_UNIT = "Al Ain Food";
@@ -62,6 +64,17 @@ function bmbTransitCells(b: BmbResult["rows"][number]): Record<string, RawCell> 
     [H.transit]: t.transit !== null && t.transit >= 0 ? t.transit : null, [H.planned]: planned !== null && planned >= 0 ? planned : null, [H.delay]: t.delay,
     [H.late]: t.delay === null ? null : t.delay > 0 ? 1 : 0, [H.onTime]: t.delay === null ? null : t.delay > 0 ? 0 : 1,
     [H.shipStatus]: b.arrival != null ? "Arrived" : null,
+  };
+}
+/** Import shipments with a sailing date get the same transit reading: sailing → actual arrival, else ETA; delay against the ETA. */
+function importTransitCells(m: BmbImport): Record<string, RawCell> {
+  if (m.sailing == null) return {};
+  const t = transitOf({ date: m.sailing, eta: m.eta ?? null, etaRevised: null, arrival: m.arrival ?? null });
+  const d = (v: number | null) => (v === null ? null : new Date(v).toISOString());
+  const delay = m.eta != null && m.arrival != null ? t.delay : null;
+  return {
+    [H.ets]: d(m.sailing), [H.eta]: d(m.eta ?? null), [H.etaRevised]: d(t.arrive), [H.transit]: t.transit !== null && t.transit >= 0 ? t.transit : null,
+    [H.delay]: delay, [H.late]: delay === null ? null : delay > 0 ? 1 : 0, [H.onTime]: delay === null ? null : delay > 0 ? 0 : 1, [H.shipStatus]: m.arrival != null ? "Arrived" : null,
   };
 }
 const WHERE_NOW = ["Not sailed yet", "At sea", "Arrived"] as const;
@@ -473,11 +486,13 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
       [H.line]: `BMB-IMP-${m.sheetRow ?? i + 1}`, [H.stream]: IMPORT_STREAM, [H.source]: tplImport ? cleanText(tplImport.name) : "Import", [H.sheetRow]: String(m.sheetRow ?? i + 1),
       [H.date]: m.date === null ? null : new Date(m.date).toISOString(), [H.month]: month === null ? null : new Date(month).toISOString(),
       [H.bu]: BMB_UNIT, [H.direction]: "Import", [H.port]: m.port, [H.route]: m.origin && m.port ? `${m.origin} → ${m.port}` : null, [H.country]: m.origin,
-      [H.partner]: m.supplier, [H.commodity]: null, [H.reference]: m.ref, [H.unit]: null, [H.team]: BMB_UNIT, [H.boe]: null,
+      [H.partner]: m.supplier, [H.commodity]: m.product ?? null, [H.reference]: m.ref, [H.unit]: m.containerNos ?? null, [H.team]: BMB_UNIT, [H.boe]: null,
       [H.prev]: m.change && cur ? prev || null : m.type === "Quoted vs paid" ? "Quote" : null, [H.cur]: m.change && cur ? cur : m.type === "Quoted vs paid" ? "Paid" : null,
       [H.change]: m.change ?? (m.type === "Quoted vs paid" ? "Quote → paid" : null), [H.initiative]: m.type ?? "Import saving", [H.description]: m.note,
       [H.oldFee]: m.before, [H.newFee]: m.after, [H.savings]: saving, [H.feeChange]: m.before !== null && m.after !== null ? `${fmt(m.before)} → ${fmt(m.after)}` : null,
       [H.units]: m.units ?? 1, [H.exclude]: null, [H.notes]: null, [H.status]: null, [H.budgetUsd]: null, [H.spentUsd]: null, [H.savingsUsd]: null, [H.blContainers]: null,
+      [H.mode]: m.mode, [H.shipLine]: m.carrier ?? null, [H.costType]: m.costType ?? null, [H.fpol]: m.pol ?? null, [H.pod]: m.port,
+      ...importTransitCells(m),
     };
     rows.push({ row: ++n, cells });
   });
@@ -796,6 +811,8 @@ const SPEC: Record<string, Spec> = {
   [H.shipUnits]: { id: "ship_units", type: "number", role: "measure", format: "integer", aggregate: "sum", noAnomalies: true, hidden: true },
   [H.portCharges]: { id: "port_charges", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true, hidden: true },
   [H.typed]: { id: "typed_amount", type: "number", role: "measure", format: "currency", currency: "AED", aggregate: "sum", noAnomalies: true, hidden: true },
+  [H.shipLine]: { id: "ship_line", type: "string", role: "dimension", hidden: true },
+  [H.costType]: { id: "cost_type", type: "string", role: "dimension", hidden: true },
 };
 
 export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaMap {
@@ -814,7 +831,7 @@ export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaM
   fields.push({ id: "days_to_sail", label: "Days to sailing", source: null, type: "number", role: "measure", format: "integer", hidden: true, noAnomalies: true, derived: { kind: "daysUntil", from: "ets" } });
   fields.push({ id: "days_to_arrive", label: "Days to arrival", source: null, type: "number", role: "measure", format: "integer", hidden: true, noAnomalies: true, derived: { kind: "daysUntil", from: "eta_revised" } });
   fields.push({ id: "where_now", label: "Where it is now (by dates)", source: null, type: "string", role: "dimension", order: [...WHERE_NOW], derived: { kind: "case", cases: [
-    { when: { field: "stream", op: "nin", value: [STREAMS.alfoah, STREAMS.bmb] }, value: null as unknown as string },
+    { when: { field: "stream", op: "nin", value: [STREAMS.alfoah, STREAMS.bmb, STREAMS.bmbImport] }, value: null as unknown as string },
     { when: { field: "days_to_arrive", op: "lte", value: 0 }, value: "Arrived" },
     { when: { field: "days_to_sail", op: "lte", value: 0 }, value: "At sea" },
     { when: { field: "ets", op: "notNull" }, value: "Not sailed yet" },
@@ -999,7 +1016,7 @@ export function savingsLayout(): Layout {
     ] },
     { id: "before_after", type: "line", title: "Cost of the same work, before and after", subtitle: "AED per month: old cost (or budget) against what is paid now", dateField: "month", unit: "month", series: [{ label: "Before", metric: fee("old_fee"), kind: "bar" }, { label: "Now", metric: fee("new_fee"), kind: "bar" }] },
     { id: "by_stream", type: "bar", title: "Where it comes from", subtitle: "AED by stream", dimension: "stream", metric: sav(), filter: SAVED, sort: "value", colorBy: "single", orientation: "horizontal" },
-    { id: "transit_q", type: "heatmap", title: "Average transit by quarter", subtitle: "Average days from sailing to arrival, by the quarter of sailing. Darker = longer. Al Ain Food is imports by sea and road; BMB and Al Foah are exports by sea", rowDim: "team", colDim: "quarter", metric: inDays("transit_days") },
+    { id: "transit_q", type: "heatmap", title: "Average transit by quarter", subtitle: "Average days from sailing to arrival, by the quarter of sailing. Darker = longer. Al Ain Food is imports by sea and road; BMB and Al Foah are exports by sea", rowDim: "team", colDim: "quarter", metric: inDays("transit_days"), filter: { field: "stream", op: "neq", value: STREAMS.bmbImport } },
     { id: "initiatives", type: "bar", title: "What changed", subtitle: "AED by initiative", dimension: "initiative", metric: sav(), colorBy: "single", orientation: "horizontal", topN: 20 },
   ], [
     { i: "hero", x: 0, y: 0, w: 5, h: 8 }, { i: "monthly", x: 5, y: 0, w: 7, h: 8 },
@@ -1039,11 +1056,15 @@ export function savingsLayout(): Layout {
     { id: "bmbi_supplier", type: "bar", title: "Suppliers", subtitle: "AED by supplier", dimension: "partner", metric: sav(BMBI), filter: BMBI, colorBy: "single", orientation: "horizontal", topN: 10 },
     { id: "bmbi_change", type: "bar", title: "What changed", subtitle: "AED by change", dimension: "agent_change", metric: sav(BMBI), filter: BMBI, colorBy: "single", orientation: "horizontal", topN: 8 },
     { id: "bmbi_origin", type: "rings", title: "Origin countries", subtitle: "Share of import savings", dimension: "country", metric: sav(BMBI), filter: BMBI, topN: 5, nullLabel: "No country typed" },
-    { type: "table", id: "bmbi_lines", title: "Import shipments", subtitle: "Every import saving: before against after", filter: BMBI, columns: ["date", "initiative", "reference", "partner", "country", "port", "units", "agent_change", "old_fee", "new_fee", "savings", "description"], sort: { field: "date", dir: "desc" }, search: true, pageSize: 25 },
+    { id: "bmbi_cost", type: "bar", title: "What the saving is on", subtitle: "AED by cost type", dimension: "cost_type", metric: sav(BMBI), filter: BMBI, colorBy: "single", orientation: "horizontal", topN: 8 },
+    { id: "bmbi_line", type: "bar", title: "Shipping lines", subtitle: "AED by shipping line", dimension: "ship_line", metric: sav(BMBI), filter: BMBI, colorBy: "single", orientation: "horizontal", topN: 8 },
+    { type: "table", id: "bmbi_transit", bare: true, title: "Transit by origin", subtitle: "Days from sailing to arrival", labels: { country: "Origin country", tr_n: "Shipments", tr_avg: "Average transit", tr_fast: "Fastest", tr_slow: "Slowest", late: "Arrived late" }, filter: and(BMBI, HAS_TT), groupBy: "country", columns: ["country", "tr_n", "tr_avg", "tr_fast", "tr_slow", "late"], sort: { field: "tr_n", dir: "desc" }, rowLabel: "origins", pageSize: 12 },
+    { type: "table", id: "bmbi_lines", title: "Import shipments", subtitle: "Every import saving: before against after", labels: { ets: "Sailing date", eta_revised: "Arrival", transit_days: "Transit (days)", where_now: "Where it is now", fpol: "Port of loading", ship_line: "Shipping line", cost_type: "Cost type", unit_ref: "Containers", commodity: "Product" }, filter: BMBI, columns: ["date", "initiative", "cost_type", "reference", "unit_ref", "partner", "commodity", "country", "fpol", "port", "ship_line", "units", "ets", "eta_revised", "transit_days", "where_now", "agent_change", "old_fee", "new_fee", "savings", "description"], sort: { field: "date", dir: "desc" }, search: true, pageSize: 25 },
   ], [
     { i: "bmbi_hero", x: 0, y: 0, w: 5, h: 8 }, { i: "bmbi_month", x: 5, y: 0, w: 7, h: 8 },
     { i: "bmbi_supplier", x: 0, y: 8, w: 4, h: 8 }, { i: "bmbi_change", x: 4, y: 8, w: 4, h: 8 }, { i: "bmbi_origin", x: 8, y: 8, w: 4, h: 8 },
-    { i: "bmbi_lines", x: 0, y: 16, w: 12, h: 13 },
+    { i: "bmbi_cost", x: 0, y: 16, w: 3, h: 7 }, { i: "bmbi_line", x: 3, y: 16, w: 3, h: 7 }, { i: "bmbi_transit", x: 6, y: 16, w: 6, h: 7 },
+    { i: "bmbi_lines", x: 0, y: 23, w: 12, h: 13 },
   ]), unit: BMB_UNIT };
 
   const alfoah = { ...page("alfoah", "Export freight margin", [
