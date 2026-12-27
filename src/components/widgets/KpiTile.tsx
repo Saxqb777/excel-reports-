@@ -11,7 +11,7 @@ import { useTooltip } from "@/lib/ui/tooltip";
 import type { Anomaly } from "@/lib/intelligence/anomalies";
 
 export function KpiTile({ w, anomaly, previous, comparedTo }: { w: KpiWidget; anomaly?: Anomaly; previous?: number | null; comparedTo?: number | null }) {
-  const { snapshot, maskFor, dispatch, isSelected, baseMask } = useDashboard();
+  const { snapshot, maskFor, dispatch, isSelected, baseMask, state } = useDashboard();
   const tip = useTooltip();
   const mask = maskFor(w.id);
   const value = useMemo(() => computeMetric(snapshot, mask, w.metric), [snapshot, mask, w.metric]);
@@ -22,7 +22,9 @@ export function KpiTile({ w, anomaly, previous, comparedTo }: { w: KpiWidget; an
   const fmt = w.metric.format ?? "integer";
   const sel = isSelected(w.id);
   const filteredElsewhere = mask !== baseMask && value !== all;
-  const delta = previous !== null && previous !== undefined && all !== null && !filteredElsewhere ? all - previous : null;
+  // The previous version's figure is for every row: with a unit, a month or a search picked, the two are not comparable, so no change is shown.
+  const narrowed = Object.keys(state.controls).length > 0 || state.dateRange.from !== null || state.dateRange.to !== null || state.search.trim() !== "";
+  const delta = previous !== null && previous !== undefined && all !== null && !filteredElsewhere && !narrowed ? all - previous : null;
   const dTone = deltaTone(delta, w.good ?? "up");
   const click = () => {
     if (!w.onClick) return;

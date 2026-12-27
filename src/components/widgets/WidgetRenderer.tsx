@@ -21,6 +21,7 @@ import { TreemapTile } from "./TreemapTile";
 import { TicketsTile } from "./TicketsTile";
 import { Tile } from "./Tile";
 import { HeroTile } from "./HeroTile";
+import { SumTile } from "./SumTile";
 import { RingsTile } from "./RingsTile";
 import { CardsTile } from "./CardsTile";
 
@@ -48,6 +49,7 @@ export function WidgetRenderer({ w, insights, anomalies, comparedTo, previousKpi
     case "treemap": return <TreemapTile w={w} />;
     case "tickets": return <TicketsTile w={w} />;
     case "hero": return <HeroTile w={w} />;
+    case "sum": return <SumTile w={w} />;
     case "rings": return <RingsTile w={w} />;
     case "cards": return <CardsTile w={w} />;
   }

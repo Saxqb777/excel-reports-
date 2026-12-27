@@ -255,7 +255,15 @@ export interface CardsWidget extends WidgetBase {
   items: { label: string; /** One plain line under the figure saying what this card is, for a first-time reader. */ hint?: string; metric: MetricSpec; note?: { field: string; filter: FilterExpr }; muted?: string; ring?: MetricSpec; ringLabel?: string; caption?: { metric: MetricSpec; label: string }; onClick?: FilterExpr; color?: string }[];
 }
 
-export type Widget = KpiWidget | BarWidget | LineWidget | FunnelWidget | DotsWidget | TableWidget | AuxTableWidget | HeatmapWidget | InsightsWidget | QualityWidget | TextWidget | StoryWidget | MonthsWidget | MapWidget | FlowWidget | SpotlightWidget | WaterfallWidget | TreemapWidget | TicketsWidget | HeroWidget | RingsWidget | CardsWidget;
+/** A sum the reader can follow: each term with its sign, then the total. `rest` is whatever the total has beyond the terms (shown only when it is not zero), so the line always adds up. */
+export interface SumWidget extends WidgetBase {
+  type: "sum";
+  terms: { label: string; metric: MetricSpec; sign: "+" | "-"; note?: string }[];
+  rest?: { label: string; note?: string };
+  total: { label: string; metric: MetricSpec };
+}
+
+export type Widget = SumWidget | KpiWidget | BarWidget | LineWidget | FunnelWidget | DotsWidget | TableWidget | AuxTableWidget | HeatmapWidget | InsightsWidget | QualityWidget | TextWidget | StoryWidget | MonthsWidget | MapWidget | FlowWidget | SpotlightWidget | WaterfallWidget | TreemapWidget | TicketsWidget | HeroWidget | RingsWidget | CardsWidget;
 
 export interface GridItem { i: string; x: number; y: number; w: number; h: number; minW?: number; minH?: number }
 
