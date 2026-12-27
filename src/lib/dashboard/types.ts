@@ -111,6 +111,8 @@ export interface HeatmapWidget extends WidgetBase {
   rowDim: string;
   colDim: string;
   metric: MetricSpec;
+  /** Only rows matching this make up the grid (a page about one unit or one mode). */
+  filter?: FilterExpr;
 }
 
 /** A table over a secondary sheet (e.g. the vessel schedule), optionally with a column counting matching rows of the main table. */

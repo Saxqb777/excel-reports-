@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import type { HeatmapWidget } from "@/lib/dashboard/types";
 import { computeMetric } from "@/lib/engine/metrics";
+import { rowMatches } from "@/lib/engine/filters";
 import { useDashboard } from "@/lib/ui/dashboard-state";
 import { Heatmap, cellKey } from "@/components/charts/Heatmap";
 import { Tile, DataTable } from "./Tile";
@@ -16,8 +17,11 @@ export function HeatmapTile({ w }: { w: HeatmapWidget }) {
     const rc = snapshot.columns[w.rowDim] ?? [], cc = snapshot.columns[w.colDim] ?? [];
     const rows = new Set<string>(), cols = new Set<string>();
     const idx = new Map<string, number[]>();
+    const size = new Map<string, number>();
     for (let i = 0; i < snapshot.n; i++) {
       if (!mask[i] || rc[i] === null || cc[i] === null) continue;
+      if (w.filter && !rowMatches(snapshot.columns, i, w.filter)) continue;
+      size.set(String(rc[i]), (size.get(String(rc[i])) ?? 0) + 1);
       const r = String(rc[i]), c = String(cc[i]);
       rows.add(r); cols.add(c);
       const k = cellKey(r, c);
@@ -36,6 +40,8 @@ export function HeatmapTile({ w }: { w: HeatmapWidget }) {
     // An average (or a ratio) over a row is worked out over the row's own lines, and rows with nothing to show are left out.
     const additive = w.metric.agg === "sum" || w.metric.agg === "count";
     const rowList = orderBy(rows, rf?.order).filter((r) => additive || rows.has(r));
+    // Without a fixed order, the rows with the most lines come first (the busiest countries).
+    if (!additive && !rf?.order) rowList.sort((a, b) => (size.get(b) ?? 0) - (size.get(a) ?? 0) || a.localeCompare(b));
     const totals: Record<string, number | null> | undefined = additive ? undefined : Object.fromEntries(rowList.map((r) => {
       const sub = new Uint8Array(snapshot.n);
       for (const c of cols) for (const i of idx.get(cellKey(r, c)) ?? []) sub[i] = 1;

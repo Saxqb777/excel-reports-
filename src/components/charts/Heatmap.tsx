@@ -34,7 +34,7 @@ export function Heatmap({ rows, cols, cells, totals, totalLabel, format = "integ
                       <div className="num flex h-7 cursor-pointer items-center justify-end px-2 text-[14px]" style={{ background: s === 0 ? "var(--bg-sunk)" : seqVar(s), color: s === 0 ? "var(--ink-4)" : dark ? "var(--bg)" : "var(--ink)" }}
                         onClick={() => onSelect?.(r, c)}
                         onPointerEnter={(e) => tip.show(e, { title: `${r} / ${c}`, rows: [{ label: "Value", value: formatNumber(v, format, currency) }] })} onPointerMove={tip.move} onPointerLeave={tip.hide}>
-                        {v ? formatNumber(v, format, currency, true) : "·"}
+                        {v || (totals && cellKey(r, c) in cells) ? formatNumber(v, format, currency, true) : "·"}
                       </div>
                     </td>
                   );
