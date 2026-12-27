@@ -777,7 +777,7 @@ const SPEC: Record<string, Spec> = {
   [H.exclude]: { id: "exclude_reason", type: "string", role: "text", hidden: true },
   [H.notes]: { id: "notes", type: "string", role: "text", hidden: true },
   [H.team]: { id: "team", label: "Business unit", type: "string", role: "dimension", order: UNIT_ORDER },
-  [H.status]: { id: "cost_status", label: "Cost status", type: "string", role: "dimension", order: ["Invoiced", "Agreed rate, not invoiced yet", "No cost recorded yet", "Truck by truck", "BL by BL", "No supporting rows in the workbook", TREATMENT.counted, TREATMENT.repeat, TREATMENT.forecast, RATE_STATUS] },
+  [H.status]: { id: "cost_status", label: "Cost status", type: "string", role: "dimension", order: ["Invoiced", "Agreed rate, not invoiced yet", "No cost recorded yet", "Truck by truck", "BL by BL", "No supporting rows in the workbook", TREATMENT.counted, TREATMENT.repeat, TREATMENT.elsewhere, TREATMENT.forecast, RATE_STATUS] },
   [H.budgetUsd]: { id: "budget_usd", label: "Budget (USD)", type: "number", role: "measure", format: "currency", currency: "USD", noAnomalies: true, aggregate: "sum" },
   [H.spentUsd]: { id: "spent_usd", label: "Spent (USD)", type: "number", role: "measure", format: "currency", currency: "USD", noAnomalies: true, aggregate: "sum" },
   [H.savingsUsd]: { id: "savings_usd", label: "Savings (USD)", type: "number", role: "measure", format: "currency", currency: "USD", noAnomalies: true, aggregate: "sum" },
@@ -956,14 +956,14 @@ export function savingsLayout(): Layout {
   // One-off savings of a unit: a card per saving, and every line of the sheet with how it is treated.
   const otherPage = (id: string, unit: string, palette: string[]) => {
     const U = and(OTHER, { field: "team", op: "eq", value: unit }), COUNTED = and(U, SAVED);
-    const REPEAT: FilterExpr = { field: "cost_status", op: "eq", value: TREATMENT.repeat };
+    const REPEAT: FilterExpr = { field: "cost_status", op: "in", value: [TREATMENT.repeat, TREATMENT.elsewhere] };
     const L = { initiative: "Saving", description: "How it was saved", typed_amount: "On the sheet", savings: "Counted", cost_status: "Treatment" };
     return { ...page(id, "Other savings", [
       { id: `${id}_hero`, type: "hero", title: `${unit} other savings`, metric: sav(U), caption: "AED of one-off savings", aside: { metric: cnt(COUNTED), label: "savings" },
-        tiles: [{ label: "Largest saving", metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY, filter: COUNTED } }, { label: "Forecast, not in the total", metric: typed(and(U, { field: "savings", op: "isNull" })) }] },
+        tiles: [{ label: "Largest saving", metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY, filter: COUNTED } }, { label: "Forecast, not in the total", metric: typed(and(U, FORECAST)) }] },
       { id: `${id}_bar`, type: "bar", title: "Where it comes from", subtitle: "AED by saving", dimension: "initiative", metric: sav(U), filter: COUNTED, sort: "value", colorBy: "single", orientation: "horizontal" },
       { id: `${id}_cards`, type: "cards", title: "Each saving", hideEmpty: true, minWidth: 320, each: { field: "initiative", filter: COUNTED, metric: sav(), noteField: "description", colors: palette }, items: [
-        { label: "Export sea freight", metric: typed(and(U, REPEAT)), note: { field: "description", filter: and(U, REPEAT) }, muted: "Not added again", onClick: REPEAT, color: "#64748b" },
+        { label: "Truck clearance fee", metric: typed(and(U, REPEAT)), note: { field: "description", filter: and(U, REPEAT) }, muted: "Counted under BMB", onClick: REPEAT, color: "#64748b" },
         { label: "Forecast", metric: typed(and(U, FORECAST)), note: { field: "initiative", filter: and(U, FORECAST) }, muted: "Not saved yet", onClick: FORECAST, color: "#d97706" },
       ] },
       { type: "table", id: `${id}_lines`, title: "Every line on the sheet", subtitle: "AED, as typed; only the counted lines are in the total", bare: true, labels: L, filter: U, columns: ["initiative", "description", "typed_amount", "savings", "cost_status"], sort: { field: "typed_amount", dir: "desc" }, statusField: "cost_status", rowLabel: "lines", pageSize: 30 },

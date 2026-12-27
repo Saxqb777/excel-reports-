@@ -11,7 +11,7 @@ export function statusTone(value: string): Tone {
   const v = value.toLowerCase();
   if (/^invoiced$/.test(v)) return "pos";
   if (/^counted$/.test(v)) return "pos";
-  if (/^already counted/.test(v)) return "neutral";
+  if (/^already counted/.test(v) || /^counted under /.test(v)) return "neutral";
   if (/^forecast,/.test(v)) return "warn";
   if (/^agreed rate/.test(v)) return "warn";
   if (/^matches$/.test(v)) return "pos";

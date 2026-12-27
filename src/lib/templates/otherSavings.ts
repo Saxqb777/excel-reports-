@@ -12,7 +12,7 @@ import { ALFOAH_UNIT } from "./alfoah";
  * Subtotals (rows without a unit) are never read, only compared.
  */
 export const OTHER_STREAM = "Other savings";
-export const TREATMENT = { counted: "Counted", repeat: "Already counted in export freight", forecast: "Forecast, not saved yet" } as const;
+export const TREATMENT = { counted: "Counted", repeat: "Already counted in export freight", elsewhere: "Counted under BMB", forecast: "Forecast, not saved yet" } as const;
 export interface OtherLine { line: string; unit: string; title: string; detail: string | null; amount: number; treatment: string; sheet: string; row: number }
 
 const hk = (h: string) => h.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -59,6 +59,12 @@ export function readOtherSavings(wb: ParsedWorkbook): OtherLine[] {
         amount, treatment: forecast ? TREATMENT.forecast : repeat ? TREATMENT.repeat : TREATMENT.counted, sheet: tidy(cleanText(s.name)), row: r.row });
     }
   }
+  // The truck clearance saving is typed under two units but belongs to BMB only (confirmed by its owner): the other unit's copy is shown, not counted.
+  const TRUCKS = "Truck clearance fee";
+  const bmb = out.filter((l) => l.unit === BMB_UNIT && l.title === TRUCKS && l.treatment === TREATMENT.counted);
+  for (const l of out) if (l.unit !== BMB_UNIT && l.title === TRUCKS && l.treatment === TREATMENT.counted && bmb.some((b) => b.amount === l.amount)) {
+    l.treatment = TREATMENT.elsewhere; l.detail = `${l.detail ? `${l.detail}. ` : ""}This saving is BMB's and is counted there`;
+  }
   return out;
 }
 
@@ -66,10 +72,10 @@ export function readOtherSavings(wb: ParsedWorkbook): OtherLine[] {
 export function otherRecon(lines: OtherLine[]): Record<string, ColumnValue>[] {
   const keys = [...new Set(lines.map((l) => `${l.unit}|${l.sheet}`))];
   return keys.map((k) => {
-    const ls = lines.filter((l) => `${l.unit}|${l.sheet}` === k), counted = ls.filter((l) => l.treatment === TREATMENT.counted), rep = ls.filter((l) => l.treatment === TREATMENT.repeat);
+    const ls = lines.filter((l) => `${l.unit}|${l.sheet}` === k), counted = ls.filter((l) => l.treatment === TREATMENT.counted), rep = ls.filter((l) => l.treatment === TREATMENT.repeat || l.treatment === TREATMENT.elsewhere);
     const sum = (x: OtherLine[]) => x.reduce((a, l) => a + l.amount, 0);
     const note = ls[0].treatment === TREATMENT.forecast ? "Expected savings: shown as a forecast, never counted."
-      : `One amount per saving, typed by hand, with no shipment list behind it.${rep.length ? ` ${rep[0].title} (${n0(sum(rep))} AED) is not counted here: the Export freight page already counts that saving container by container.` : ""}`;
+      : `One amount per saving, typed by hand, with no shipment list behind it.${rep.length ? ` ${rep[0].title} (${n0(sum(rep))} AED) is not counted here: ${rep[0].treatment === TREATMENT.elsewhere ? "it is BMB's saving and is counted under BMB" : "the Export freight page already counts that saving container by container"}.` : ""}`;
     return { unit: ls[0].unit, part: OTHER_STREAM, sheet: ls[0].sheet, rows: ls.length, sheet_savings: sum(ls), summary: null, duplicates: rep.length || null, duplicate_savings: rep.length ? sum(rep) : null, counted: counted.length, counted_savings: sum(counted), note };
   });
 }
