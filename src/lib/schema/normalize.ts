@@ -214,6 +214,9 @@ export function buildSnapshot(schema: SchemaMap, sheet: ParsedSheet, opts: Build
     } else if (spec.kind === "monthLabel") {
       const a = getCol(spec.from);
       for (let i = 0; i < n; i++) if (typeof a[i] === "number") out[i] = monthLabel(a[i] as number);
+    } else if (spec.kind === "quarterLabel") {
+      const a = getCol(spec.from);
+      for (let i = 0; i < n; i++) if (typeof a[i] === "number") { const d = new Date(a[i] as number); out[i] = `${d.getUTCFullYear()} Q${Math.floor(d.getUTCMonth() / 3) + 1}`; }
     } else if (spec.kind === "latestPeriod") {
       const a = getCol(spec.from);
       const by = spec.per ? getCol(spec.per) : null;
@@ -406,6 +409,7 @@ function topoOrder(derived: Field[]): Field[] {
       case "pendingList": return s.fields;
       case "baseRef": return [s.from];
       case "monthLabel": return [s.from];
+      case "quarterLabel": return [s.from];
       case "case": return s.cases.flatMap((c) => [...filterFields(c.when), ...(c.from ? [c.from] : [])]);
       case "ratio": return [s.num, s.den];
       case "rowKey": return s.candidates.map((c) => c.field);

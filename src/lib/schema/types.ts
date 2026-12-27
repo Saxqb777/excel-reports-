@@ -36,6 +36,8 @@ export type DerivedSpec =
   | { kind: "baseRef"; from: string }
   /** "Jan 2026" from a date, for month bars that stack by another dimension (sorted with `sort: "date"`). */
   | { kind: "monthLabel"; from: string }
+  /** "2026 Q1" from a date: sorts in calendar order as plain text. */
+  | { kind: "quarterLabel"; from: string }
   /** The first case whose filter the row matches gives the value: a constant, or another field's value (`from`). */
   /** num ÷ den (cost per tonne). Rolled-up table rows divide the sums over the rows that have both, never average the ratios. */
   | { kind: "ratio"; num: string; den: string }

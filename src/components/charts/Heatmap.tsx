@@ -5,7 +5,7 @@ import { seqVar } from "@/lib/ui/colors";
 
 export const cellKey = (r: string, c: string) => `${r}||${c}`;
 
-export function Heatmap({ rows, cols, cells, format = "integer", currency, onSelect }: { rows: string[]; cols: string[]; cells: Record<string, number>; format?: "integer" | "decimal" | "currency" | "percent" | "days"; currency?: string; onSelect?: (row: string, col: string) => void }) {
+export function Heatmap({ rows, cols, cells, totals, totalLabel, format = "integer", currency, onSelect }: { rows: string[]; cols: string[]; cells: Record<string, number>; /** Row totals worked out by the caller (an average is not the sum of its cells), and the heading for them. */ totals?: Record<string, number | null>; totalLabel?: string; format?: "integer" | "decimal" | "currency" | "percent" | "days"; currency?: string; onSelect?: (row: string, col: string) => void }) {
   const tip = useTooltip();
   const max = Math.max(1, ...Object.values(cells));
   const step = (v: number) => (v <= 0 ? 0 : 1 + Math.min(6, Math.floor((v / max) * 6.999)));
@@ -16,7 +16,7 @@ export function Heatmap({ rows, cols, cells, format = "integer", currency, onSel
           <tr>
             <th className="sticky left-0 bg-bg p-1 text-left"></th>
             {cols.map((c) => <th key={c} className="label p-1 pb-2 text-left font-medium">{c}</th>)}
-            <th className="label p-1 pb-2 text-right font-medium">Total</th>
+            <th className="label p-1 pb-2 text-right font-medium">{totalLabel ?? "Total"}</th>
           </tr>
         </thead>
         <tbody>
@@ -39,7 +39,7 @@ export function Heatmap({ rows, cols, cells, format = "integer", currency, onSel
                     </td>
                   );
                 })}
-                <td className="num py-[3px] pl-3 text-right font-medium">{formatNumber(total, format, currency, true)}</td>
+                <td className="num py-[3px] pl-3 text-right font-medium">{formatNumber(totals ? totals[r] : total, format, currency, true)}</td>
               </tr>
             );
           })}
