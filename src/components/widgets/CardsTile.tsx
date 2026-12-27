@@ -45,7 +45,7 @@ export function CardsTile({ w }: { w: CardsWidget }) {
   };
   return (
     <section className="cards-row h-full w-full" aria-label={w.title}>
-      <div className="grid h-full gap-4" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${w.minWidth ?? 240}px), 1fr))`, gridAutoRows: "minmax(0, 150px)", alignContent: "start" }}>
+      <div className="grid h-full gap-4" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${w.minWidth ?? 240}px), 1fr))`, gridAutoRows: `minmax(0, ${items.some((it) => it.hint) ? 184 : 150}px)`, alignContent: "start" }}>
         {items.map((it, i) => {
           const v = values[i];
           if (w.hideEmpty && !v.value) return null;
@@ -69,6 +69,7 @@ export function CardsTile({ w }: { w: CardsWidget }) {
                   </span>
                 )}
               </div>
+              {it.hint && <div className="solid-sub mt-2 line-clamp-2 text-[12.5px] leading-snug" title={it.hint}>{it.hint}</div>}
               <div className={`mt-2 flex gap-2 text-[12.5px] ${it.note ? "items-start leading-snug" : "items-center"}`}>
                 <span className={`solid-dot h-1.5 w-1.5 shrink-0 rounded-full ${it.note ? "mt-1.5" : ""}`} />
                 <span className={`solid-sub ${it.note ? "line-clamp-2" : "truncate"}`} title={v.note ?? undefined}>

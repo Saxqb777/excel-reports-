@@ -960,7 +960,7 @@ export function savingsLayout(): Layout {
     const L = { initiative: "Saving", description: "How it was saved", typed_amount: "On the sheet", savings: "Counted", cost_status: "Treatment" };
     return { ...page(id, "Other savings", [
       { id: `${id}_hero`, type: "hero", title: `${unit} other savings`, metric: sav(U), caption: "AED of one-off savings", aside: { metric: cnt(COUNTED), label: "savings" },
-        tiles: [{ label: "Largest saving", metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY, filter: COUNTED } }, { label: "Shown, not in the total", metric: typed(and(U, { field: "savings", op: "isNull" })) }] },
+        tiles: [{ label: "Largest saving", metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY, filter: COUNTED } }, { label: "Forecast, not in the total", metric: typed(and(U, { field: "savings", op: "isNull" })) }] },
       { id: `${id}_bar`, type: "bar", title: "Where it comes from", subtitle: "AED by saving", dimension: "initiative", metric: sav(U), filter: COUNTED, sort: "value", colorBy: "single", orientation: "horizontal" },
       { id: `${id}_cards`, type: "cards", title: "Each saving", hideEmpty: true, minWidth: 320, each: { field: "initiative", filter: COUNTED, metric: sav(), noteField: "description", colors: palette }, items: [
         { label: "Export sea freight", metric: typed(and(U, REPEAT)), note: { field: "description", filter: and(U, REPEAT) }, muted: "Not added again", onClick: REPEAT, color: "#64748b" },
@@ -1002,30 +1002,30 @@ export function savingsLayout(): Layout {
     { id: "kpi_before", type: "kpi", title: "Cost before the change", metric: fee("old_fee"), good: "none", secondary: { metric: fee("new_fee"), label: "paid now for the same work" } },
     { id: "kpi_avg", type: "kpi", title: "Saved per truck or container", metric: { agg: "ratio", field: "savings", over: "units", format: "currency", currency: CURRENCY }, good: "up", secondary: { metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY, filter: { field: "stream", op: "nin", value: [STREAMS.portRate, STREAMS.other] } }, label: "largest single saving" } },
     { id: "kpi_units", type: "kpi", title: "Trucks and containers", metric: units(), good: "up", secondary: { metric: { agg: "distinct", field: "partner", format: "integer", filter: SAVED }, label: "suppliers and customers" } },
-    { id: "streams", type: "cards", title: "Streams", hideEmpty: true, minWidth: 320, items: [
-      { label: "Waivers and credit notes", metric: sav(WAIV), ring: cut(WAIV), ringLabel: "of the bill", caption: { metric: fee("new_fee", WAIV), label: "net paid" }, onClick: WAIV, color: "#0f766e" },
-      { label: "Resilience freight", metric: sav(RESI), ring: cut(RESI), ringLabel: "cost cut", caption: { metric: units(RESI), label: "trucks and containers" }, onClick: RESI, color: "#0891b2" },
-      { label: "Road border clearance", metric: sav(ROAD), ring: cut(ROAD), ringLabel: "cost cut", caption: { metric: units(ROAD), label: "trucks" }, onClick: ROAD, color: "var(--c1)" },
-      { label: "Sea port clearance", metric: sav(SEA), ring: cut(SEA), ringLabel: "cost cut", caption: { metric: cnt(SEA), label: "containers" }, onClick: SEA, color: "var(--c3)" },
-      { label: "Spare parts clearance", metric: sav(SPARE), ring: cut(SPARE), ringLabel: "cost cut", caption: { metric: cnt(SPARE), label: "shipments" }, onClick: SPARE, color: "var(--c5)" },
-      { label: "BMB export freight", metric: sav(BMBX), ring: cut(BMBX), ringLabel: "under budget", caption: { metric: cnt(BMBX), label: "containers" }, onClick: BMBX, color: "var(--c2)" },
-      { label: "BMB import savings", metric: sav(BMBI), ring: cut(BMBI), ringLabel: "cost cut", caption: { metric: cnt(BMBI), label: "shipments" }, onClick: BMBI, color: "var(--c4)" },
-      { label: "Al Foah export freight", metric: sav(ALF), ring: cut(ALF), ringLabel: "of the sales price kept", caption: { metric: cnt(ALF), label: "containers" }, onClick: ALF, color: "#7c5cff" },
-      { label: "Khalifa Port self clearance", metric: sav(GM), ring: cut(GM), ringLabel: "cost cut", caption: { metric: GM_SHIP, label: "shipments, standard rate" }, onClick: GM, color: "#0284c7" },
-      { label: "Other savings", metric: sav(OTHER), caption: { metric: typed(and(OTHER, FORECAST)), label: "forecast, not in the total" }, onClick: OTHER, color: "#db2777" },
+    { id: "streams", type: "cards", title: "Where the savings come from", hideEmpty: true, minWidth: 320, items: [
+      { label: "Waivers and credit notes", hint: "Money a supplier gave back or took off the bill", metric: sav(WAIV), ring: cut(WAIV), ringLabel: "of the bill", caption: { metric: fee("new_fee", WAIV), label: "net paid" }, onClick: WAIV, color: "#0f766e" },
+      { label: "Resilience freight", hint: "Road and sea freight booked at cheaper rates than before", metric: sav(RESI), ring: cut(RESI), ringLabel: "cost cut", caption: { metric: units(RESI), label: "trucks and containers" }, onClick: RESI, color: "#0891b2" },
+      { label: "Road border clearance", hint: "A cheaper clearing agent at the Sila border, per truck", metric: sav(ROAD), ring: cut(ROAD), ringLabel: "cost cut", caption: { metric: units(ROAD), label: "trucks" }, onClick: ROAD, color: "var(--c1)" },
+      { label: "Sea port clearance", hint: "Port clearance done in-house or by a cheaper agent", metric: sav(SEA), ring: cut(SEA), ringLabel: "cost cut", caption: { metric: cnt(SEA), label: "containers" }, onClick: SEA, color: "var(--c3)" },
+      { label: "Spare parts clearance", hint: "Spare parts cleared at the new, lower rates", metric: sav(SPARE), ring: cut(SPARE), ringLabel: "cost cut", caption: { metric: cnt(SPARE), label: "shipments" }, onClick: SPARE, color: "var(--c5)" },
+      { label: "BMB export freight", hint: "Freight paid below the approved budget per container", metric: sav(BMBX), ring: cut(BMBX), ringLabel: "under budget", caption: { metric: cnt(BMBX), label: "containers" }, onClick: BMBX, color: "var(--c2)" },
+      { label: "BMB import savings", hint: "Imports that cost less than before, or less than quoted", metric: sav(BMBI), ring: cut(BMBI), ringLabel: "cost cut", caption: { metric: cnt(BMBI), label: "shipments" }, onClick: BMBI, color: "var(--c4)" },
+      { label: "Al Foah export freight", hint: "Freight cost below the price given to the sales team", metric: sav(ALF), ring: cut(ALF), ringLabel: "of the sales price kept", caption: { metric: cnt(ALF), label: "containers" }, onClick: ALF, color: "#7c5cff" },
+      { label: "Khalifa Port self clearance", hint: "Clearing at Khalifa Port instead of Khor Fakkan, per shipment", metric: sav(GM), ring: cut(GM), ringLabel: "cost cut", caption: { metric: GM_SHIP, label: "shipments, standard rate" }, onClick: GM, color: "#0284c7" },
+      { label: "Other savings", hint: "One-off savings typed by each unit, with no shipment list", metric: sav(OTHER), caption: { metric: typed(and(OTHER, FORECAST)), label: "forecast, not in the total" }, onClick: OTHER, color: "#db2777" },
     ] },
     { id: "before_after", type: "line", title: "Cost of the same work, before and after", subtitle: "AED per month: old cost (or budget) against what is paid now", dateField: "month", unit: "month", series: [{ label: "Before", metric: fee("old_fee"), kind: "bar" }, { label: "Now", metric: fee("new_fee"), kind: "bar" }] },
-    { id: "by_stream", type: "bar", title: "Where it comes from", subtitle: "AED by stream", dimension: "stream", metric: sav(), filter: SAVED, sort: "value", colorBy: "single", orientation: "horizontal" },
+    { id: "by_stream", type: "bar", title: "Savings by stream", subtitle: "AED, largest first", dimension: "stream", metric: sav(), filter: SAVED, sort: "value", colorBy: "single", orientation: "horizontal" },
     { id: "transit_q", type: "heatmap", title: "Average transit by quarter", subtitle: "Average days from sailing to arrival, by the quarter of sailing. Darker = longer. Al Ain Food is imports by sea and road; BMB and Al Foah are exports by sea", rowDim: "team", colDim: "quarter", metric: inDays("transit_days"), filter: { field: "stream", op: "neq", value: STREAMS.bmbImport } },
     { id: "initiatives", type: "bar", title: "What changed", subtitle: "AED by initiative", dimension: "initiative", metric: sav(), colorBy: "single", orientation: "horizontal", topN: 20 },
   ], [
     { i: "hero", x: 0, y: 0, w: 5, h: 8 }, { i: "monthly", x: 5, y: 0, w: 7, h: 8 },
     { i: "insights", x: 0, y: 8, w: 12, h: 2, minH: 2 },
     { i: "kpi_latest", x: 0, y: 10, w: 3, h: 3 }, { i: "kpi_before", x: 3, y: 10, w: 3, h: 3 }, { i: "kpi_avg", x: 6, y: 10, w: 3, h: 3 }, { i: "kpi_units", x: 9, y: 10, w: 3, h: 3 },
-    { i: "streams", x: 0, y: 13, w: 12, h: 9 },
-    { i: "before_after", x: 0, y: 22, w: 7, h: 8 }, { i: "by_stream", x: 7, y: 22, w: 5, h: 8 },
-    { i: "transit_q", x: 0, y: 30, w: 12, h: 5 },
-    { i: "initiatives", x: 0, y: 35, w: 12, h: 12 },
+    { i: "streams", x: 0, y: 13, w: 12, h: 11 },
+    { i: "before_after", x: 0, y: 24, w: 7, h: 8 }, { i: "by_stream", x: 7, y: 24, w: 5, h: 8 },
+    { i: "transit_q", x: 0, y: 32, w: 12, h: 5 },
+    { i: "initiatives", x: 0, y: 37, w: 12, h: 12 },
   ]);
 
   const bmb = { ...page("bmb", "Export freight", [

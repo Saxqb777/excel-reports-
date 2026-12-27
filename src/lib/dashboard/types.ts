@@ -252,7 +252,7 @@ export interface CardsWidget extends WidgetBase {
   /** Narrowest a card gets before the row wraps (default 240px). */
   minWidth?: number;
   /** `note` prints that field of the first matching row as the card's explanation; `muted` draws a figure that is not in the total. */
-  items: { label: string; metric: MetricSpec; note?: { field: string; filter: FilterExpr }; muted?: string; ring?: MetricSpec; ringLabel?: string; caption?: { metric: MetricSpec; label: string }; onClick?: FilterExpr; color?: string }[];
+  items: { label: string; /** One plain line under the figure saying what this card is, for a first-time reader. */ hint?: string; metric: MetricSpec; note?: { field: string; filter: FilterExpr }; muted?: string; ring?: MetricSpec; ringLabel?: string; caption?: { metric: MetricSpec; label: string }; onClick?: FilterExpr; color?: string }[];
 }
 
 export type Widget = KpiWidget | BarWidget | LineWidget | FunnelWidget | DotsWidget | TableWidget | AuxTableWidget | HeatmapWidget | InsightsWidget | QualityWidget | TextWidget | StoryWidget | MonthsWidget | MapWidget | FlowWidget | SpotlightWidget | WaterfallWidget | TreemapWidget | TicketsWidget | HeroWidget | RingsWidget | CardsWidget;
