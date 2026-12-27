@@ -5,6 +5,8 @@ import { rowMatches } from "./filters";
 export type Agg = "count" | "sum" | "avg" | "median" | "min" | "max" | "distinct" | "rate" | "ratio";
 
 export interface MetricSpec {
+  /** A second figure added to this one (each with its own filter): a headline that is the sum of two measures. */
+  plus?: MetricSpec;
   agg: Agg;
   field?: string;
   /** Rows counted/aggregated must match this. */
@@ -38,6 +40,11 @@ function collect(columns: Columns, n: number, mask: Uint8Array, m: MetricSpec): 
 }
 
 export function computeMetric(snapshot: Pick<Snapshot, "columns" | "n">, mask: Uint8Array, m: MetricSpec): number | null {
+  if (m.plus) {
+    const { plus, ...own } = m;
+    const a = computeMetric(snapshot, mask, own), b = computeMetric(snapshot, mask, plus);
+    return a === null && b === null ? null : (a ?? 0) + (b ?? 0);
+  }
   const { columns, n } = snapshot;
   if (m.agg === "count") {
     let c = 0;

@@ -993,6 +993,8 @@ export function savingsLayout(): Layout {
     { i: "gm_rates", x: 0, y: 9, w: 12, h: 6 },
     { i: "gm_types", x: 0, y: 15, w: 7, h: 5 }, { i: "gm_note", x: 7, y: 15, w: 5, h: 5 },
   ]), unit: GRAND_MILLS_UNIT };
+  // Al Ain Food headline (decision of its savings owner, relayed by the user): the cost before the change is added to its savings in the Total savings figure.
+  const AAF_BEFORE: MetricSpec = { agg: "sum", field: "old_fee", format: "currency", currency: CURRENCY, decimals: 2, filter: and(AAFB, SAVED) };
   const overview = page("overview", "Overview", [
     { id: "hero", type: "hero", title: "Total savings", metric: { ...sav(), decimals: 2 }, caption: "AED saved on logistics costs", aside: { metric: units(), label: "trucks and containers" }, progress: { metric: cut(), label: "of the old cost cut" }, trend: { dateField: "month", unit: "month" },
       tiles: [{ label: AAFB_UNIT, metric: sav(AAFB), onClick: AAFB }, { label: BMB_UNIT, metric: sav(BMB), onClick: BMB }, { label: ALFOAH_UNIT, metric: sav(ALFU), onClick: ALFU }, { label: GRAND_MILLS_UNIT, metric: sav(GMU), onClick: GMU }] },
