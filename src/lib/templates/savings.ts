@@ -857,12 +857,18 @@ export function savingsSchema(inferred: SchemaMap, sheet?: ParsedSheet): SchemaM
   const days = { source: null, type: "number" as const, role: "measure" as const, format: "decimal" as const, hidden: true, noAnomalies: true };
   fields.push({ id: "quarter", label: "Quarter sailed", source: null, type: "string", role: "dimension", derived: { kind: "quarterLabel", from: "ets" } });
   fields.push({ ...days, id: "tr_n", label: "With transit dates", format: "integer", aggregate: "sum", derived: one() });
-  fields.push({ ...days, id: "tr_fast", label: "Fastest (days)", format: "integer", aggregate: "min", derived: tt() });
-  fields.push({ ...days, id: "tr_slow", label: "Slowest (days)", format: "integer", aggregate: "max", derived: tt() });
+  fields.push({ ...days, id: "tr_avg", label: "Average transit", format: "days", aggregate: "avg", derived: tt() });
+  fields.push({ ...days, id: "tr_fast", label: "Fastest", format: "days", aggregate: "min", derived: tt() });
+  fields.push({ ...days, id: "tr_slow", label: "Slowest", format: "days", aggregate: "max", derived: tt() });
   fields.push({ ...days, id: "sea_n", label: "Sea shipments", format: "integer", aggregate: "sum", derived: one(SEA_MODE) });
-  fields.push({ ...days, id: "sea_tt", label: "Sea transit (days)", aggregate: "avg", derived: tt(SEA_MODE) });
+  fields.push({ ...days, id: "sea_tt", label: "Sea transit", format: "days", aggregate: "avg", derived: tt(SEA_MODE) });
   fields.push({ ...days, id: "road_n", label: "Road shipments", format: "integer", aggregate: "sum", derived: one(ROAD_MODE) });
-  fields.push({ ...days, id: "road_tt", label: "Road transit (days)", aggregate: "avg", derived: tt(ROAD_MODE) });
+  fields.push({ ...days, id: "road_tt", label: "Road transit", format: "days", aggregate: "avg", derived: tt(ROAD_MODE) });
+  // Al Foah: days a container waits between loading and sailing. A sailing date typed before the loading date gives no figure.
+  fields.push({ ...days, id: "wait_raw", label: "Loading to sailing, as dated", format: "integer", derived: { kind: "diffDays", from: "loading_date", to: "ets" } });
+  const waited = { kind: "case" as const, cases: [{ when: { and: [{ field: "stream", op: "eq" as const, value: STREAMS.alfoah }, { field: "wait_raw", op: "gte" as const, value: 0 }] }, from: "wait_raw" }], fallback: null };
+  fields.push({ ...days, id: "wait_days", label: "Loading to sailing", format: "days", aggregate: "avg", derived: waited });
+  fields.push({ ...days, id: "wait_max", label: "Longest wait", format: "days", aggregate: "max", derived: waited });
   // The typed status says less than the dates do (Planned or In transit for a container whose arrival date has passed).
   fields.push({ id: "saving_per", label: "Saving per container (AED)", source: null, type: "number", role: "measure", format: "currency", currency: CURRENCY, aggregate: "avg", hidden: true, noAnomalies: true, derived: { kind: "case", cases: [{ when: { field: "stream", op: "eq", value: STREAMS.bmb }, from: "savings" }], fallback: null } });
   fields.push({ id: "status_behind", label: "Typed status behind the dates", source: null, type: "string", role: "dimension", derived: { kind: "case", cases: [
@@ -891,11 +897,16 @@ const SAVED: FilterExpr = { field: "savings", op: "notNull" };
 type Grid = { i: string; x: number; y: number; w: number; h: number; minH?: number }[];
 /** Opens `h` rows at `y` and puts `items` there; everything from `y` down moves. */
 const withRow = (grid: Grid, y: number, h: number, items: { i: string; x: number; w: number }[]): Grid => [...grid.map((g) => (g.y >= y ? { ...g, y: g.y + h } : g)), ...items.map((it) => ({ ...it, y, h }))].sort((a, b) => a.y - b.y || a.x - b.x);
-/** Average transit per quarter of sailing: a column per quarter, and the counts behind it. */
-const quarterBar = (id: string, filter: FilterExpr, title = "Average transit by quarter", subtitle = "Average days from sailing to arrival"): Widget => ({ id, type: "bar", title, subtitle, dimension: "quarter", metric: { agg: "avg", field: "transit_days", format: "decimal", decimals: 1, filter }, filter: and(filter, { field: "transit_days", op: "notNull" }), sort: "key", colorBy: "single", orientation: "vertical", share: false });
+/** Days, shown whole ("66d"). */
+const inDays = (field: string, filter?: FilterExpr, agg: "avg" | "max" = "avg"): MetricSpec => ({ agg, field, format: "days", ...(filter ? { filter } : {}) });
+const HAS_TT: FilterExpr = { field: "transit_days", op: "notNull" };
+const Q_RULE = "Each one counts in the quarter it sailed";
+/** Average transit per quarter of sailing: one column per quarter. */
+const quarterBar = (id: string, filter: FilterExpr, title = "Average transit by quarter", subtitle = "Days from sailing to arrival"): Widget => ({ id, type: "bar", title, subtitle, dimension: "quarter", metric: inDays("transit_days", filter), filter: and(filter, HAS_TT), sort: "date", colorBy: "single", orientation: "vertical", share: false });
 /** Average transit of every country in every quarter: countries down, quarters across, busiest country first. */
-const quarterCountries = (id: string, filter: FilterExpr, title = "Transit by country, quarter by quarter", subtitle = "Average days from sailing to arrival; busiest countries first. A dot means nothing sailed there that quarter"): Widget => ({ id, type: "heatmap", title, subtitle, rowDim: "country", colDim: "quarter", metric: { agg: "avg", field: "transit_days", format: "decimal", decimals: 1 }, filter: and(filter, { field: "transit_days", op: "notNull" }) });
-const quarterTable = (id: string, filter: FilterExpr, word: string): Widget => ({ type: "table", id, title: "Quarter by quarter", subtitle: "Transit in days, by the quarter of sailing", bare: true, labels: { quarter: "Quarter", tr_n: word, transit_days: "Average", tr_fast: "Fastest", tr_slow: "Slowest" }, filter: and(filter, { field: "transit_days", op: "notNull" }), groupBy: "quarter", columns: ["quarter", "tr_n", "transit_days", "tr_fast", "tr_slow"], sort: { field: "quarter", dir: "asc" }, rowLabel: "quarters", pageSize: 12 });
+const quarterCountries = (id: string, filter: FilterExpr, title = "Transit by country, quarter by quarter", subtitle = "Average days from sailing to arrival. Darker = longer. A dot = nothing sailed there that quarter"): Widget => ({ id, type: "heatmap", title, subtitle, rowDim: "country", colDim: "quarter", metric: inDays("transit_days"), filter: and(filter, HAS_TT) });
+/** The counts behind the quarters: how many, the average, the fastest and the slowest. */
+const quarterTable = (id: string, filter: FilterExpr, word: string, extra: Record<string, string> = {}): Widget => ({ type: "table", id, title: "Quarter by quarter", subtitle: `Days from sailing to arrival. ${Q_RULE}`, bare: true, labels: { quarter: "Quarter", tr_n: word, tr_avg: Object.keys(extra).length ? "Average transit" : "Average", tr_fast: "Fastest", tr_slow: "Slowest", ...extra }, filter: and(filter, HAS_TT), groupBy: "quarter", columns: ["quarter", "tr_n", ...Object.keys(extra), "tr_avg", "tr_fast", "tr_slow"], sort: { field: "quarter", dir: "asc" }, rowLabel: "quarters", pageSize: 12 });
 /** Short headings for the freight tables: the subtitle says the amounts are in AED. */
 const FRT_LABELS = { unit_ref: "Truck / trailer", partner: "Shipper", route: "Route", loading_date: "Loading", ship_status: "Stage", whereabouts: "Status typed", original_value: "Original", net_paid: "Net paid", savings: "Saved", units: "Trucks", reference: "BL", initiative: "Programme" };
 const page = (id: string, title: string, widgets: Widget[], grid: Grid) => ({ id, title, widgets, grid });
@@ -987,7 +998,7 @@ export function savingsLayout(): Layout {
     ] },
     { id: "before_after", type: "line", title: "Cost of the same work, before and after", subtitle: "AED per month: old cost (or budget) against what is paid now", dateField: "month", unit: "month", series: [{ label: "Before", metric: fee("old_fee"), kind: "bar" }, { label: "Now", metric: fee("new_fee"), kind: "bar" }] },
     { id: "by_stream", type: "bar", title: "Where it comes from", subtitle: "AED by stream", dimension: "stream", metric: sav(), filter: SAVED, sort: "value", colorBy: "single", orientation: "horizontal" },
-    { id: "transit_q", type: "heatmap", title: "Average transit by quarter", subtitle: "Days from sailing to arrival, by the quarter of sailing. Al Ain Food is imports by sea and road; BMB and Al Foah are export containers", rowDim: "team", colDim: "quarter", metric: { agg: "avg", field: "transit_days", format: "decimal", decimals: 1 } },
+    { id: "transit_q", type: "heatmap", title: "Average transit by quarter", subtitle: "Average days from sailing to arrival, by the quarter of sailing. Darker = longer. Al Ain Food is imports by sea and road; BMB and Al Foah are exports by sea", rowDim: "team", colDim: "quarter", metric: inDays("transit_days") },
     { id: "initiatives", type: "bar", title: "What changed", subtitle: "AED by initiative", dimension: "initiative", metric: sav(), colorBy: "single", orientation: "horizontal", topN: 20 },
   ], [
     { i: "hero", x: 0, y: 0, w: 5, h: 8 }, { i: "monthly", x: 5, y: 0, w: 7, h: 8 },
@@ -1131,10 +1142,13 @@ export function savingsLayout(): Layout {
   const ship = { ...page("alfoah_ship", "Shipments & transit", [
     { id: "ash_cont", type: "kpi", title: "Containers moved", metric: conts(SHIP), good: "none", secondary: { metric: { agg: "distinct", field: "country", format: "integer", filter: SHIP }, label: "countries" } },
     { id: "ash_ton", type: "kpi", title: "Tonnage", metric: tonnes(SHIP), good: "none", secondary: { metric: { agg: "ratio", field: "weight_t", over: "containers", format: "decimal", decimals: 1, filter: SHIP }, label: "t per container" } },
-    { id: "ash_cpt", type: "kpi", title: "Freight cost per ton", metric: perTon("new_fee", SHIP), good: "down", secondary: { metric: perTon("old_fee", SHIP), label: "per ton given to sales" } },
-    { id: "ash_tt", type: "kpi", title: "Average transit", metric: avgDays("transit_days", ARRIVED), good: "none", secondary: { metric: avgDays("transit_days", SHIP), label: "days incl. still at sea" } },
+    { id: "ash_cpt", type: "kpi", title: "Cost per ton", metric: perTon("new_fee", SHIP), good: "down", secondary: { metric: perTon("old_fee", SHIP), label: "per ton given to sales" } },
+    { id: "ash_tt", type: "kpi", title: "Average transit", metric: inDays("transit_days", ARRIVED), good: "none", secondary: { metric: inDays("transit_days", SHIP), label: "incl. still at sea" } },
     { id: "ash_ontime", type: "kpi", title: "Arrived on time", metric: { agg: "avg", field: "on_time", format: "percent", filter: SHIP }, good: "up", secondary: { metric: { agg: "sum", field: "late", format: "integer", filter: SHIP }, label: "containers later than the first ETA" } },
-    quarterBar("ash_q", SHIP), quarterTable("ash_q_tbl", SHIP, "Containers"), quarterCountries("ash_q_cty", SHIP),
+    quarterBar("ash_q", SHIP), quarterTable("ash_q_tbl", SHIP, "Containers", { wait_days: "Loading to sailing" }), quarterCountries("ash_q_cty", SHIP),
+    { id: "ash_wait", type: "kpi", title: "Loading to sailing", metric: inDays("wait_days", SHIP), good: "down", secondary: { metric: inDays("wait_days", SHIP, "max"), label: "the longest wait" } },
+    { id: "ash_wait_q", type: "bar", title: "Loading to sailing by quarter", subtitle: "Days waiting before sailing", dimension: "quarter", metric: inDays("wait_days", SHIP), filter: and(SHIP, { field: "wait_days", op: "notNull" }), sort: "date", colorBy: "single", orientation: "vertical", share: false },
+    { type: "table", id: "ash_wait_line", bare: true, title: "Loading to sailing by shipping line", subtitle: "Days waiting before sailing, then days at sea", labels: { carrier: "Shipping line", tr_n: "Containers", wait_days: "Loading to sailing", wait_max: "Longest wait", tr_avg: "Average transit" }, filter: and(SHIP, { field: "wait_days", op: "notNull" }), groupBy: "carrier", columns: ["carrier", "tr_n", "wait_days", "wait_max", "tr_avg"], sort: { field: "tr_n", dir: "desc" }, rowLabel: "shipping lines", pageSize: 20 },
     { id: "ash_m_cont", type: "bar", title: "Containers every month", subtitle: "By loading month", dimension: "month_label", metric: conts(SHIP), filter: SHIP, sort: "date", colorBy: "single", orientation: "vertical" },
     { id: "ash_m_ton", type: "bar", title: "Tonnage every month", subtitle: "Tonnes, by loading month", dimension: "month_label", metric: tonnes(SHIP), filter: SHIP, sort: "date", colorBy: "single", orientation: "vertical" },
     { type: "table", id: "ash_months", bare: true, labels: SHIP_LABELS, title: "Month by month", subtitle: "Containers, tonnage, transit and margin by loading month", filter: SHIP, groupBy: "month_label", columns: ["month_label", "containers", "weight_t", "cost_per_t", "transit_days", "late", "margin_aed"], sort: { field: "loading_date", dir: "asc" }, rowLabel: "months", pageSize: 13 },
@@ -1149,7 +1163,7 @@ export function savingsLayout(): Layout {
     { type: "table", id: "ash_sales", title: "Sales person totals", subtitle: "Containers, tonnage and margin; pick a month in the Month filter to see one month", filter: SHIP, groupBy: "sales_person", columns: ["sales_person", "containers", "weight_t", "transit_days", "late", "margin_per", "margin_aed"], sort: { field: "containers", dir: "desc" }, rowLabel: "sales people", pageSize: 20 },
     { type: "table", id: "ash_behind", title: "Status to update in the sheet", subtitle: "The dates say the container has sailed or arrived; the typed status has not caught up", filter: and(SHIP, { field: "status_behind", op: "notNull" }), columns: ["unit_ref", "customer", "carrier", "ets", "eta_revised", "ship_status", "status_behind"], sort: { field: "eta_revised", dir: "asc" }, pageSize: 15, search: true },
   ], [
-    { i: "ash_cont", x: 0, y: 0, w: 2, h: 3 }, { i: "ash_ton", x: 2, y: 0, w: 2, h: 3 }, { i: "ash_cpt", x: 4, y: 0, w: 3, h: 3 }, { i: "ash_tt", x: 7, y: 0, w: 2, h: 3 }, { i: "ash_ontime", x: 9, y: 0, w: 3, h: 3 },
+    { i: "ash_cont", x: 0, y: 0, w: 2, h: 3 }, { i: "ash_ton", x: 2, y: 0, w: 2, h: 3 }, { i: "ash_cpt", x: 4, y: 0, w: 2, h: 3 }, { i: "ash_wait", x: 6, y: 0, w: 2, h: 3 }, { i: "ash_tt", x: 8, y: 0, w: 2, h: 3 }, { i: "ash_ontime", x: 10, y: 0, w: 2, h: 3 },
     { i: "ash_m_cont", x: 0, y: 3, w: 6, h: 8 }, { i: "ash_m_ton", x: 6, y: 3, w: 6, h: 8 },
     { i: "ash_months", x: 0, y: 11, w: 8, h: 9 }, { i: "ash_where", x: 8, y: 11, w: 4, h: 9 },
     { i: "ash_country", x: 0, y: 20, w: 12, h: 12 },
@@ -1162,6 +1176,7 @@ export function savingsLayout(): Layout {
     { i: "ash_behind", x: 0, y: 97, w: 12, h: 12 },
   ]), unit: ALFOAH_UNIT };
   ship.grid = withRow(withRow(ship.grid, 3, 7, [{ i: "ash_q", x: 0, w: 5 }, { i: "ash_q_tbl", x: 5, w: 7 }]), 10, 17, [{ i: "ash_q_cty", x: 0, w: 12 }]);
+  ship.grid = withRow(ship.grid, 10, 10, [{ i: "ash_wait_q", x: 0, w: 5 }, { i: "ash_wait_line", x: 5, w: 7 }]);
   // BMB shipments & transit: the same reading as Al Foah's, on BMB's export containers.
   const BS = BMBX;
   const B_ARR = and(BMBX, { field: "where_now", op: "eq", value: "Arrived" });
@@ -1170,7 +1185,7 @@ export function savingsLayout(): Layout {
   const bConts = (filter?: FilterExpr): MetricSpec => ({ agg: "sum", field: "containers", format: "integer", ...(filter ? { filter } : {}) });
   const bCols = ["containers", "transit_days", "planned_days", "late", "on_time", "delay_avg", "delay_max", "saving_per"];
   const bmbShip = { ...page("bmb_ship", "Shipments & transit", [
-    { id: "bsh_tt", type: "kpi", title: "Average transit", metric: bDays("transit_days", B_ARR), good: "none", secondary: { metric: bDays("transit_days", BS), label: "days incl. still at sea" } },
+    { id: "bsh_tt", type: "kpi", title: "Average transit", metric: inDays("transit_days", B_ARR), good: "none", secondary: { metric: inDays("transit_days", BS), label: "incl. still at sea" } },
     { id: "bsh_ontime", type: "kpi", title: "Arrived on time", metric: { agg: "avg", field: "on_time", format: "percent", filter: BS }, good: "up", secondary: { metric: { agg: "sum", field: "late", format: "integer", filter: BS }, label: "containers later than the first ETA" } },
     { id: "bsh_sea", type: "kpi", title: "At sea now", metric: bConts(B_SEA), good: "none", onClick: { field: "where_now", op: "eq", value: "At sea" }, secondary: { metric: { agg: "distinct", field: "reference", format: "integer", filter: B_SEA }, label: "BLs" } },
     { id: "bsh_next", type: "kpi", title: "Next arrival in", metric: { agg: "min", field: "days_to_arrive", format: "days", filter: B_SEA }, good: "none", secondary: { metric: bConts(and(BMBX, { field: "where_now", op: "eq", value: "Not sailed yet" })), label: "containers not sailed yet" } },
@@ -1250,9 +1265,9 @@ export function savingsLayout(): Layout {
       { label: "Belgium by sea", metric: usual(and(TSEA, BE)), caption: { metric: cnt(and(TSEA, BE)), label: "shipments" }, color: "#0891b2" },
       { label: "Belgium by road", metric: usual(and(TROAD, BE)), caption: { metric: cnt(and(TROAD, BE)), label: "shipments" }, color: "#0f766e" },
     ] },
-    quarterBar("afs_q_sea", TSEA, "Sea transit by quarter", "Average days from departure to ETA"), quarterBar("afs_q_road", TROAD, "Road transit by quarter", "Average days from departure to ETA"),
-    { type: "table", id: "afs_q_tbl", title: "Quarter by quarter", subtitle: "Shipments and average transit in days, by the quarter of departure", bare: true, labels: { quarter: "Quarter", sea_n: "Sea shipments", sea_tt: "Sea average", road_n: "Road shipments", road_tt: "Road average", tr_fast: "Fastest", tr_slow: "Slowest" }, filter: and(TRK, { field: "transit_days", op: "notNull" }), groupBy: "quarter", columns: ["quarter", "sea_n", "sea_tt", "road_n", "road_tt", "tr_fast", "tr_slow"], sort: { field: "quarter", dir: "asc" }, rowLabel: "quarters", pageSize: 12 },
-    quarterCountries("afs_q_cty_sea", TSEA, "Sea transit by country", "Average days per quarter; busiest first"), quarterCountries("afs_q_cty_road", TROAD, "Road transit by country", "Average days per quarter"),
+    quarterBar("afs_q_sea", TSEA, "Sea transit by quarter", "Days from departure to ETA"), quarterBar("afs_q_road", TROAD, "Road transit by quarter", "Days from departure to ETA"),
+    { type: "table", id: "afs_q_tbl", title: "Quarter by quarter", subtitle: `Average days from departure to ETA, sea and road apart. ${Q_RULE}`, bare: true, labels: { quarter: "Quarter", sea_n: "Sea shipments", sea_tt: "Sea average", road_n: "Road shipments", road_tt: "Road average", tr_fast: "Fastest", tr_slow: "Slowest" }, filter: and(TRK, HAS_TT), groupBy: "quarter", columns: ["quarter", "sea_n", "sea_tt", "road_n", "road_tt", "tr_fast", "tr_slow"], sort: { field: "quarter", dir: "asc" }, rowLabel: "quarters", pageSize: 12 },
+    quarterCountries("afs_q_cty_sea", TSEA, "Sea transit by country", "Average days per quarter. Darker = longer. A dot = nothing sailed"), quarterCountries("afs_q_cty_road", TROAD, "Road transit by country", "Average days per quarter. Darker = longer"),
     { id: "afs_month", type: "bar", title: "Shipments by arrival month", subtitle: "By sea and by road", dimension: "month_label", metric: cnt(TRK), filter: TRK, stackBy: "mode", sort: "date", colorBy: "categorical", orientation: "vertical" },
     { id: "afs_where", type: "rings", title: "Where they are now", subtitle: "Typed status, with today's date", dimension: "ship_stage", metric: cnt(TRK), filter: TRK, topN: 5, colors: { Delivered: "var(--pos)", "On the way": "var(--c3)", "In customs": "var(--c5)", "ETA passed, still pending": "var(--warn-mark)" } },
     { type: "table", id: "afs_sea", title: "Transit by sea, by country", subtitle: "Days from departure to ETA", bare: true, labels: TL, filter: TSEA, groupBy: "country", columns: ["country", "shipments", "ship_units", "tt_avg", "tt_min", "tt_max"], sort: { field: "shipments", dir: "desc" }, rowLabel: "countries", pageSize: 20 },

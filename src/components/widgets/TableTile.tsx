@@ -49,6 +49,7 @@ function ratioOf(rows: number[], num: ColumnValue[], den: ColumnValue[]): number
   return b ? a / b : null;
 }
 
+const QUARTER = /^Q([1-4]) (\d{4})$/;
 function sortRows(rows: number[], columns: Record<string, ColumnValue[]>, sort: { field: string; dir: "asc" | "desc" } | null): number[] {
   if (!sort) return rows;
   const col = columns[sort.field] ?? [];
@@ -59,6 +60,9 @@ function sortRows(rows: number[], columns: Record<string, ColumnValue[]>, sort: 
     if (va === null) return 1;
     if (vb === null) return -1;
     if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
+    // Quarters ("Q1 2026") sort by the calendar, not by their first letter.
+    const qa = QUARTER.exec(String(va)), qb = QUARTER.exec(String(vb));
+    if (qa && qb) return (+qa[2] * 4 + +qa[1] - (+qb[2] * 4 + +qb[1])) * dir;
     return String(va).localeCompare(String(vb)) * dir;
   });
 }

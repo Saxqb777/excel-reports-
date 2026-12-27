@@ -216,7 +216,7 @@ export function buildSnapshot(schema: SchemaMap, sheet: ParsedSheet, opts: Build
       for (let i = 0; i < n; i++) if (typeof a[i] === "number") out[i] = monthLabel(a[i] as number);
     } else if (spec.kind === "quarterLabel") {
       const a = getCol(spec.from);
-      for (let i = 0; i < n; i++) if (typeof a[i] === "number") { const d = new Date(a[i] as number); out[i] = `${d.getUTCFullYear()} Q${Math.floor(d.getUTCMonth() / 3) + 1}`; }
+      for (let i = 0; i < n; i++) if (typeof a[i] === "number") { const d = new Date(a[i] as number); out[i] = `Q${Math.floor(d.getUTCMonth() / 3) + 1} ${d.getUTCFullYear()}`; }
     } else if (spec.kind === "latestPeriod") {
       const a = getCol(spec.from);
       const by = spec.per ? getCol(spec.per) : null;
@@ -451,6 +451,9 @@ export function parseMonthLabel(s: string): number | null {
   // "Up to Jul 2026" (everything before a month) sorts just ahead of that month.
   const before = /^(?:up to|before)\s+(.+)$/i.exec(s.trim());
   if (before) { const t = parseMonthLabel(before[1]); if (t === null) return null; const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) - 1; }
+  // "Q1 2026": the first day of the quarter.
+  const q = /^Q([1-4])\s+(\d{4})$/.exec(s.trim());
+  if (q) return Date.UTC(+q[2], (+q[1] - 1) * 3, 1);
   const m = /^([A-Za-z]{3})[a-z]*\.?\s+(\d{4})(?:\s*\(.*\))?$/.exec(s.trim());
   if (m) { const i = MONTHS.findIndex((x) => x.toLowerCase() === m[1].toLowerCase()); if (i >= 0) return Date.UTC(+m[2], i, 1); }
   const t = Date.parse(s);

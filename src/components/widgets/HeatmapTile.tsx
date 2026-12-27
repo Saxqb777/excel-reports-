@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import type { HeatmapWidget } from "@/lib/dashboard/types";
 import { computeMetric } from "@/lib/engine/metrics";
 import { rowMatches } from "@/lib/engine/filters";
+import { parseMonthLabel } from "@/lib/schema/normalize";
 import { useDashboard } from "@/lib/ui/dashboard-state";
 import { Heatmap, cellKey } from "@/components/charts/Heatmap";
 import { Tile, DataTable } from "./Tile";
@@ -35,7 +36,7 @@ export function HeatmapTile({ w }: { w: HeatmapWidget }) {
       cells[k] = computeMetric(snapshot, sub, w.metric) ?? 0;
     }
     const orderBy = (set: Set<string>, order?: string[]) => { const o = [...(order ?? [])]; for (const x of set) if (!o.includes(x)) o.push(x); return o; };
-    // Quarters ("2026 Q1") read left to right in calendar order.
+    // Quarters ("Q1 2026") read left to right in calendar order.
     const colList = orderBy(cols, cf?.order);
     // An average (or a ratio) over a row is worked out over the row's own lines, and rows with nothing to show are left out.
     const additive = w.metric.agg === "sum" || w.metric.agg === "count";
@@ -47,7 +48,7 @@ export function HeatmapTile({ w }: { w: HeatmapWidget }) {
       for (const c of cols) for (const i of idx.get(cellKey(r, c)) ?? []) sub[i] = 1;
       return [r, computeMetric(snapshot, sub, w.metric)];
     }));
-    return { rows: rowList, cols: cf?.derived?.kind === "quarterLabel" ? colList.sort() : colList, cells, totals };
+    return { rows: rowList, cols: cf?.derived?.kind === "quarterLabel" ? colList.sort((a, b) => (parseMonthLabel(a) ?? 0) - (parseMonthLabel(b) ?? 0)) : colList, cells, totals };
   }, [snapshot, mask, w, rf, cf]);
   const sel = isSelected(w.id);
   const [table, setTable] = useState(false);
