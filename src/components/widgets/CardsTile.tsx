@@ -21,25 +21,35 @@ function noteOf(snapshot: Snapshot, mask: Uint8Array, note: { field: string; fil
 export function CardsTile({ w }: { w: CardsWidget }) {
   const { snapshot, maskFor, dispatch, isSelected } = useDashboard();
   const mask = maskFor(w.id);
-  const values = useMemo(() => w.items.map((it) => ({
+  // Cards made from the data (one per saving on the sheet), then the fixed ones.
+  const made = useMemo(() => {
+    const e = w.each, col = e ? snapshot.columns[e.field] : undefined;
+    if (!e || !col) return [];
+    const seen = new Set<string>();
+    for (let i = 0; i < snapshot.n; i++) if (mask[i] && col[i] != null && rowMatches(snapshot.columns, i, e.filter)) seen.add(String(col[i]));
+    const out = [...seen].map((v) => { const is: FilterExpr = { field: e.field, op: "eq", value: v }, f: FilterExpr = { and: [e.filter, is] }; return { label: v, metric: { ...e.metric, filter: f }, ...(e.noteField ? { note: { field: e.noteField, filter: f } } : {}), onClick: is, size: computeMetric(snapshot, mask, { ...e.metric, filter: f }) ?? 0 }; });
+    return out.sort((a, b) => b.size - a.size).map(({ size: _s, ...it }, i) => ({ ...it, color: e.colors[i % e.colors.length] }));
+  }, [w.each, snapshot, mask]);
+  const items = useMemo<CardsWidget["items"]>(() => [...made, ...w.items], [made, w.items]);
+  const values = useMemo(() => items.map((it) => ({
     value: computeMetric(snapshot, mask, it.metric),
     ring: it.ring ? computeMetric(snapshot, mask, it.ring) : null,
     note: it.note ? noteOf(snapshot, mask, it.note) : null,
     caption: it.caption ? computeMetric(snapshot, mask, it.caption.metric) : null,
-  })), [snapshot, mask, w.items]);
+  })), [snapshot, mask, items]);
   const sel = isSelected(w.id);
   const toggle = (i: number) => {
-    const it = w.items[i];
+    const it = items[i];
     if (!it.onClick) return;
-    dispatch({ type: "toggle", selection: { widgetId: w.id, field: "__cards__", values: [String(i)], label: it.label, extra: it.onClick } });
+    dispatch({ type: "toggle", selection: { widgetId: w.id, field: "__cards__", values: [it.label], label: it.label, extra: it.onClick } });
   };
   return (
     <section className="cards-row h-full w-full" aria-label={w.title}>
       <div className="grid h-full gap-4" style={{ gridTemplateColumns: `repeat(auto-fit, minmax(min(100%, ${w.minWidth ?? 240}px), 1fr))`, gridAutoRows: "minmax(0, 150px)", alignContent: "start" }}>
-        {w.items.map((it, i) => {
+        {items.map((it, i) => {
           const v = values[i];
           if (w.hideEmpty && !v.value) return null;
-          const on = sel?.values[0] === String(i);
+          const on = sel?.values[0] === it.label;
           const dim = Boolean(sel) && !on;
           return (
             <button key={it.label} type="button" onClick={() => toggle(i)} disabled={!it.onClick} aria-pressed={it.onClick ? on : undefined}

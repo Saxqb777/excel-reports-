@@ -245,6 +245,8 @@ export interface CardsWidget extends WidgetBase {
   type: "cards";
   /** Leave out cards whose figure is empty or zero in the current selection (another unit's streams). */
   hideEmpty?: boolean;
+  /** One card per value of `field` among the rows matching `filter`, largest first, before the fixed `items`: figure = `metric` over that value's rows, text = the first row's `noteField`. */
+  each?: { field: string; filter: FilterExpr; metric: MetricSpec; noteField?: string; colors: string[] };
   /** Narrowest a card gets before the row wraps (default 240px). */
   minWidth?: number;
   /** `note` prints that field of the first matching row as the card's explanation; `muted` draws a figure that is not in the total. */
@@ -260,6 +262,8 @@ export interface Page {
   title: string;
   /** A page about one business unit: shown when the switcher is on the group or on that unit. */
   unit?: string;
+  /** The page exists only while some row matches (a unit's one-off savings page appears with its first line). */
+  when?: FilterExpr;
   widgets: Widget[];
   grid: GridItem[];
   hidden?: string[];

@@ -61,8 +61,8 @@ export function HeroTile({ w }: { w: HeroWidget }) {
             const on = sel?.values[0] === String(i);
             return (
               <button key={t.label} type="button" onClick={() => toggle(i)} disabled={!t.onClick} aria-pressed={t.onClick ? on : undefined}
-                className={`hero-mini flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-[18px] px-2 py-3 text-center ${on ? "hero-mini-on" : ""} ${t.onClick ? "cursor-pointer" : "cursor-default"}`}>
-                <span className="num hero-mini-value whitespace-nowrap text-[22px] font-bold leading-tight">{formatNumber(tiles[i], t.metric.format ?? "integer", t.metric.currency, true, t.metric.decimals)}</span>
+                className={`hero-mini flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-[18px] px-1.5 py-3 text-center ${on ? "hero-mini-on" : ""} ${t.onClick ? "cursor-pointer" : "cursor-default"}`}>
+                <span className={`num hero-mini-value whitespace-nowrap font-bold leading-tight ${w.tiles.length > 3 ? "text-[16.5px]" : "text-[22px]"}`}>{formatNumber(tiles[i], t.metric.format ?? "integer", t.metric.currency, true, t.metric.decimals)}</span>
                 <span className="w-full truncate text-[12.5px] font-semibold leading-tight">{t.label}</span>
               </button>
             );

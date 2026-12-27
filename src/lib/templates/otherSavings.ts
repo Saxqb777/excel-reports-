@@ -41,13 +41,8 @@ const NAMES: { re: RegExp; title: string; detail?: (src: string, remark: string 
   { re: /import cl\w+ce/i, title: "Import clearance", detail: (s) => { const m = s.match(/(\d+)\s*shipments?\s*x\s*(\d+)/i); return m ? `${m[1]} shipments × AED ${m[2]}` : null; } },
   { re: /^export fr\w+ savings/i, title: "Export freight, Dec 2026 to Feb 2027", detail: () => "300 × AED 1,500 (CNF, CIF and FOB sea freight)" },
 ];
-/** Names in the order cards show them, per unit. */
-export const OTHER_NAMES: Record<string, string[]> = {
-  [ALFOAH_UNIT]: ["Pakistan dates import", "PC material for Al Bayan", "Palm trees by air to China", "Truck clearance fee", "Hellmann credit note"],
-  [BMB_UNIT]: ["Ajman port duty", "Truck clearance fee", "Import clearance", "Ajman port transport rebate"],
-};
-const unitName = (v: string) => (/foah/i.test(v) ? ALFOAH_UNIT : /^bmb/i.test(v) ? BMB_UNIT : /^(aafb|al ain)/i.test(v) ? "Al Ain Food" : v);
-const code = (u: string) => (u === ALFOAH_UNIT ? "ALF" : u === BMB_UNIT ? "BMB" : u.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4));
+const unitName = (v: string) => (/foah/i.test(v) ? ALFOAH_UNIT : /^bmb/i.test(v) ? BMB_UNIT : /^(aafb|al ain)/i.test(v) ? "Al Ain Food" : /^(grand mills|gmff|gm)$/i.test(v.trim()) ? "Grand Mills" : v);
+const code = (u: string) => (u === ALFOAH_UNIT ? "ALF" : u === BMB_UNIT ? "BMB" : u === "Al Ain Food" ? "AAF" : u === "Grand Mills" ? "GM" : u.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4));
 
 export function readOtherSavings(wb: ParsedWorkbook): OtherLine[] {
   const out: OtherLine[] = [];

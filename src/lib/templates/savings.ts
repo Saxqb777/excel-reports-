@@ -6,7 +6,8 @@ import type { MetricSpec } from "@/lib/engine/metrics";
 import type { Layout, Widget } from "@/lib/dashboard/types";
 import { BMB_STREAM, BMB_UNIT, SHEET_RATE, bmbOtherSheets, isBmbExportSheet, readBmb, type BmbResult } from "./bmb";
 import { RESILIENCE_STREAM, WAIVER_STREAM, claimMatch, isAafbFreightSheet, readAafbFreight, type AafbFreight } from "./aafbFreight";
-import { OTHER_NAMES, OTHER_STREAM, TREATMENT, isOtherSavingsSheet, otherRecon, readOtherSavings, type OtherLine } from "./otherSavings";
+import { OTHER_STREAM, TREATMENT, isOtherSavingsSheet, otherRecon, readOtherSavings, type OtherLine } from "./otherSavings";
+import { GRAND_MILLS_UNIT, PORT_STREAM, RATE_STATUS, rateAux, rateLine, rateRecon, readRateSavings, type RateSavings } from "./rateSavings";
 import { TRACK_STREAM, readAafbShipments } from "./aafbShipments";
 import { ALFOAH_STREAM, ALFOAH_UNIT, alFoahRecon, isAlFoahFreightSheet, readAlFoah, type AlFoahResult } from "./alfoah";
 import { IMPORT_STREAM, transitOf, blsToResult, inputAux, isBmbTemplateExport, isBmbTemplateImport, isBmbTemplateSheet, readTemplateBls, readTemplateImports, type BmbImport } from "./bmbTemplate";
@@ -64,11 +65,11 @@ function bmbTransitCells(b: BmbResult["rows"][number]): Record<string, RawCell> 
   };
 }
 const WHERE_NOW = ["Not sailed yet", "At sea", "Arrived"] as const;
-export const UNIT_ORDER = [AAFB_UNIT, BMB_UNIT, ALFOAH_UNIT];
+export const UNIT_ORDER = [AAFB_UNIT, BMB_UNIT, ALFOAH_UNIT, GRAND_MILLS_UNIT];
 const HEADERS: string[] = Object.values(H);
 
-export const STREAMS = { road: "Road border clearance", sea: "Sea port clearance", spare: "Spare parts clearance", inhouse: "In-house customs work", waiver: WAIVER_STREAM, resilience: RESILIENCE_STREAM, bmb: BMB_STREAM, bmbImport: IMPORT_STREAM, alfoah: ALFOAH_STREAM, other: OTHER_STREAM, track: TRACK_STREAM } as const;
-const STREAM_ORDER: string[] = [STREAMS.waiver, STREAMS.resilience, STREAMS.road, STREAMS.sea, STREAMS.spare, STREAMS.inhouse, STREAMS.bmb, STREAMS.bmbImport, STREAMS.alfoah, STREAMS.other, STREAMS.track];
+export const STREAMS = { road: "Road border clearance", sea: "Sea port clearance", spare: "Spare parts clearance", inhouse: "In-house customs work", waiver: WAIVER_STREAM, resilience: RESILIENCE_STREAM, bmb: BMB_STREAM, bmbImport: IMPORT_STREAM, alfoah: ALFOAH_STREAM, portRate: PORT_STREAM, other: OTHER_STREAM, track: TRACK_STREAM } as const;
+const STREAM_ORDER: string[] = [STREAMS.waiver, STREAMS.resilience, STREAMS.road, STREAMS.sea, STREAMS.spare, STREAMS.inhouse, STREAMS.bmb, STREAMS.bmbImport, STREAMS.alfoah, STREAMS.portRate, STREAMS.other, STREAMS.track];
 
 type Kind = "sea" | "road" | "spare" | "log" | "other";
 interface FeeCol { header: string; component: string }
@@ -256,7 +257,7 @@ const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 // ---------- merge ----------
 
 interface SheetResult { map: SheetMap; rows: number; sheetSavings: number; counted: number; countedSavings: number; dupRows: number; dupSavings: number; dupOn: Map<string, number>; mismatchRows: number; mismatchSum: number; dateFixes: number; lateRows: number; lateMax: number | null; zeroRows: number; leftOut: number; leftOutSavings: number }
-interface MergeInfo { results: SheetResult[]; fees: Map<string, Map<string, { old: number; new: number; lines: number }>>; summary: { title: string; total: number }[]; bmb: BmbResult | null; others: Record<string, ColumnValue>[]; imports: BmbImport[]; template: boolean; alfoah: AlFoahResult | null; freight: AafbFreight | null; other: OtherLine[] }
+interface MergeInfo { results: SheetResult[]; fees: Map<string, Map<string, { old: number; new: number; lines: number }>>; summary: { title: string; total: number }[]; bmb: BmbResult | null; others: Record<string, ColumnValue>[]; imports: BmbImport[]; template: boolean; alfoah: AlFoahResult | null; freight: AafbFreight | null; other: OtherLine[]; rate: RateSavings | null }
 const merged = new WeakMap<ParsedSheet, MergeInfo>();
 
 export function savingsSheets(wb: ParsedWorkbook): SheetMap[] {
@@ -278,7 +279,9 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
   const freight = alfoahSheet ? null : readAafbFreight(wb);
   // One-off savings and forecasts typed one amount per line ("General Savings").
   const other = readOtherSavings(wb);
-  if (maps.length === 0 && !other.length && !freight && !bmbSheet && !tplExport && !tplImport && !alfoahSheet) return wb;
+  // A standard rate per shipment, times the shipments (no list behind it).
+  const rate = readRateSavings(wb);
+  if (maps.length === 0 && !other.length && !rate && !freight && !bmbSheet && !tplExport && !tplImport && !alfoahSheet) return wb;
   // The most common year across the dates, for month labels on rows without a date.
   const years = new Map<number, number>();
   for (const m of maps) for (const r of m.sheet.rows) { const t = m.cols.date ? toMs(r.cells[m.cols.date] ?? null) : null; if (t) { const y = new Date(t).getUTCFullYear(); years.set(y, (years.get(y) ?? 0) + 1); } }
@@ -509,8 +512,18 @@ export function prepareSavingsWorkbook(wb: ParsedWorkbook): ParsedWorkbook {
     [H.line]: o.line, [H.stream]: OTHER_STREAM, [H.source]: o.sheet, [H.sheetRow]: String(o.row), [H.bu]: o.unit, [H.team]: o.unit,
     [H.initiative]: o.title, [H.description]: o.detail, [H.status]: o.treatment, [H.typed]: o.amount, [H.savings]: o.treatment === TREATMENT.counted ? o.amount : null,
   } });
+  // One line per cost item. The containers are shared over the lines, so the unit's containers and its saving per container add up.
+  if (rate) for (const it of rate.items) {
+    const l = rateLine(rate, it);
+    rows.push({ row: ++n, cells: {
+      ...Object.fromEntries(HEADERS.map((h) => [h, null])),
+      [H.line]: `GM-${it.row}`, [H.stream]: PORT_STREAM, [H.source]: rate.sheet, [H.sheetRow]: String(it.row), [H.bu]: GRAND_MILLS_UNIT, [H.team]: GRAND_MILLS_UNIT, [H.direction]: "Import", [H.port]: rate.after,
+      [H.prev]: rate.before, [H.cur]: rate.after, [H.change]: `${rate.before} → ${rate.after}`, [H.initiative]: it.title, [H.description]: l.detail, [H.status]: RATE_STATUS,
+      [H.oldFee]: l.before, [H.newFee]: l.after, [H.savings]: l.saving, [H.feeChange]: `${fmt(l.before)} → ${fmt(l.after)}`, [H.units]: rate.containers / rate.items.length, [H.shipUnits]: rate.shipments, [H.typed]: l.per,
+    } });
+  }
   const sheet: ParsedSheet = { name: SAVINGS_SHEET, headerRow: 1, headers: HEADERS, rows, stats: statsFor(HEADERS, rows), validations: {}, totalRowsInSheet: rows.length + 1 };
-  merged.set(sheet, { results, fees, summary: summaryTotals(wb), bmb, others: bmb && !tplExport ? bmbOtherSheets(wb) : [], imports, template: Boolean(tplExport || tplImport), alfoah, freight, other });
+  merged.set(sheet, { results, fees, summary: summaryTotals(wb), bmb, others: bmb && !tplExport ? bmbOtherSheets(wb) : [], imports, template: Boolean(tplExport || tplImport), alfoah, freight, other, rate });
   return { ...wb, sheets: [sheet, ...wb.sheets], primary: 0 };
 }
 
@@ -671,6 +684,7 @@ export function savingsAux(wb: ParsedWorkbook): Record<string, AuxSheet> {
   }
   if (info.alfoah) recon.push(alFoahRecon(info.alfoah));
   recon.push(...otherRecon(info.other));
+  if (info.rate) recon.push(rateRecon(info.rate));
   const feeRows = (streams?: string[]) => {
     const out: Record<string, ColumnValue>[] = [];
     for (const s of STREAM_ORDER.concat([...info.fees.keys()].filter((k) => !STREAM_ORDER.includes(k)))) {
@@ -694,6 +708,7 @@ export function savingsAux(wb: ParsedWorkbook): Record<string, AuxSheet> {
       { id: "line", label: "Line on the savings sheet", type: "string" }, int("original", "Original"), int("paid", "Net paid"), int("claimed", "Savings sheet"),
       int("counted", "Dashboard"), int("diff", "Difference"), { id: "match", label: "Check", type: "string" }, { id: "note", label: "Proof", type: "string", wrap: true },
     ] as AuxColumn[], rows: match } } : {}),
+    ...(info.rate ? rateAux(info.rate) : {}),
     ...(info.bmb?.blList ? { bmb_input: inputAux(info.bmb.blList, info.imports) } : {}),
     reconciliation: {
       id: "reconciliation", label: "How the numbers tie to the workbook",
@@ -747,7 +762,7 @@ const SPEC: Record<string, Spec> = {
   [H.exclude]: { id: "exclude_reason", type: "string", role: "text", hidden: true },
   [H.notes]: { id: "notes", type: "string", role: "text", hidden: true },
   [H.team]: { id: "team", label: "Business unit", type: "string", role: "dimension", order: UNIT_ORDER },
-  [H.status]: { id: "cost_status", label: "Cost status", type: "string", role: "dimension", order: ["Invoiced", "Agreed rate, not invoiced yet", "No cost recorded yet", "Truck by truck", "BL by BL", "No supporting rows in the workbook", TREATMENT.counted, TREATMENT.repeat, TREATMENT.forecast] },
+  [H.status]: { id: "cost_status", label: "Cost status", type: "string", role: "dimension", order: ["Invoiced", "Agreed rate, not invoiced yet", "No cost recorded yet", "Truck by truck", "BL by BL", "No supporting rows in the workbook", TREATMENT.counted, TREATMENT.repeat, TREATMENT.forecast, RATE_STATUS] },
   [H.budgetUsd]: { id: "budget_usd", label: "Budget (USD)", type: "number", role: "measure", format: "currency", currency: "USD", noAnomalies: true, aggregate: "sum" },
   [H.spentUsd]: { id: "spent_usd", label: "Spent (USD)", type: "number", role: "measure", format: "currency", currency: "USD", noAnomalies: true, aggregate: "sum" },
   [H.savingsUsd]: { id: "savings_usd", label: "Savings (USD)", type: "number", role: "measure", format: "currency", currency: "USD", noAnomalies: true, aggregate: "sum" },
@@ -891,36 +906,53 @@ export function savingsLayout(): Layout {
   // One-off savings of a unit: a card per saving, and every line of the sheet with how it is treated.
   const otherPage = (id: string, unit: string, palette: string[]) => {
     const U = and(OTHER, { field: "team", op: "eq", value: unit }), COUNTED = and(U, SAVED);
-    const EXTRA: FilterExpr = unit === BMB_UNIT ? { field: "cost_status", op: "eq", value: TREATMENT.repeat } : FORECAST;
-    const names = OTHER_NAMES[unit] ?? [];
+    const REPEAT: FilterExpr = { field: "cost_status", op: "eq", value: TREATMENT.repeat };
     const L = { initiative: "Saving", description: "How it was saved", typed_amount: "On the sheet", savings: "Counted", cost_status: "Treatment" };
     return { ...page(id, "Other savings", [
-      { id: `${id}_hero`, type: "hero", title: `${unit} other savings`, metric: sav(U), caption: "AED saved outside the export freight", aside: { metric: cnt(COUNTED), label: "savings" },
-        tiles: [{ label: "Largest saving", metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY, filter: COUNTED } }, { label: unit === BMB_UNIT ? "Counted in export freight" : "Forecast, not in the total", metric: typed(and(U, EXTRA)) }] },
+      { id: `${id}_hero`, type: "hero", title: `${unit} other savings`, metric: sav(U), caption: "AED of one-off savings", aside: { metric: cnt(COUNTED), label: "savings" },
+        tiles: [{ label: "Largest saving", metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY, filter: COUNTED } }, { label: "Shown, not in the total", metric: typed(and(U, { field: "savings", op: "isNull" })) }] },
       { id: `${id}_bar`, type: "bar", title: "Where it comes from", subtitle: "AED by saving", dimension: "initiative", metric: sav(U), filter: COUNTED, sort: "value", colorBy: "single", orientation: "horizontal" },
-      { id: `${id}_cards`, type: "cards", title: "Each saving", hideEmpty: true, minWidth: 320, items: [
-        ...names.map((nm, i) => { const is: FilterExpr = { field: "initiative", op: "eq", value: nm }; return { label: nm, metric: sav(and(COUNTED, is)), note: { field: "description", filter: and(COUNTED, is) }, onClick: is, color: palette[i % palette.length] }; }),
-        unit === BMB_UNIT
-          ? { label: "Export sea freight", metric: typed(and(U, EXTRA)), note: { field: "description", filter: and(U, EXTRA) }, muted: "Not added again", onClick: EXTRA, color: "#64748b" }
-          : { label: "Forecast", metric: typed(and(U, EXTRA)), note: { field: "initiative", filter: and(U, EXTRA) }, muted: "Not saved yet", onClick: EXTRA, color: "#d97706" },
+      { id: `${id}_cards`, type: "cards", title: "Each saving", hideEmpty: true, minWidth: 320, each: { field: "initiative", filter: COUNTED, metric: sav(), noteField: "description", colors: palette }, items: [
+        { label: "Export sea freight", metric: typed(and(U, REPEAT)), note: { field: "description", filter: and(U, REPEAT) }, muted: "Not added again", onClick: REPEAT, color: "#64748b" },
+        { label: "Forecast", metric: typed(and(U, FORECAST)), note: { field: "initiative", filter: and(U, FORECAST) }, muted: "Not saved yet", onClick: FORECAST, color: "#d97706" },
       ] },
       { type: "table", id: `${id}_lines`, title: "Every line on the sheet", subtitle: "AED, as typed; only the counted lines are in the total", bare: true, labels: L, filter: U, columns: ["initiative", "description", "typed_amount", "savings", "cost_status"], sort: { field: "typed_amount", dir: "desc" }, statusField: "cost_status", rowLabel: "lines", pageSize: 30 },
     ], [
       { i: `${id}_hero`, x: 0, y: 0, w: 5, h: 5 }, { i: `${id}_bar`, x: 5, y: 0, w: 7, h: 5 },
       { i: `${id}_cards`, x: 0, y: 5, w: 12, h: 6 },
-      { i: `${id}_lines`, x: 0, y: 11, w: 12, h: unit === BMB_UNIT ? 6 : 8 },
-    ]), unit };
+      { i: `${id}_lines`, x: 0, y: 11, w: 12, h: 8 },
+    ]), unit, when: U };
   };
+  const GM: FilterExpr = { field: "stream", op: "eq", value: STREAMS.portRate };
+  const GMU: FilterExpr = { field: "team", op: "eq", value: GRAND_MILLS_UNIT };
+  // Every line carries the number of shipments, so it is read once, not summed.
+  const GM_SHIP: MetricSpec = { agg: "max", field: "ship_units", format: "integer", filter: GM };
+  const grandMills = { ...page("gm_port", "Port clearance", [
+    { id: "gm_hero", type: "hero", title: "Grand Mills clearance savings", metric: { ...sav(GM), decimals: 2 }, caption: "AED saved by clearing at Khalifa Port instead of Khor Fakkan", aside: { metric: GM_SHIP, label: "shipments" }, progress: { metric: cut(GM), label: "of the old cost cut" },
+      tiles: [{ label: "Cost through Khor Fakkan", metric: fee("old_fee", GM) }, { label: "Cost through Khalifa Port", metric: fee("new_fee", GM) }] },
+    { id: "gm_bar", type: "bar", title: "Where it comes from", subtitle: "AED by cost", dimension: "initiative", metric: sav(GM), filter: GM, sort: "value", colorBy: "single", orientation: "horizontal" },
+    { id: "gm_per", type: "kpi", title: "Saved per shipment", metric: typed(GM), good: "up", secondary: { metric: GM_SHIP, label: "shipments" } },
+    { id: "gm_units", type: "kpi", title: "Containers cleared", metric: units(GM), good: "none", secondary: { metric: { agg: "ratio", field: "savings", over: "units", format: "currency", currency: CURRENCY, filter: GM }, label: "saved per container" } },
+    { id: "gm_cut", type: "kpi", title: "Cost cut", metric: cut(GM), good: "up", secondary: { metric: fee("new_fee", GM), label: "paid now" } },
+    { id: "gm_rates", type: "auxTable", title: "Cost of one shipment", subtitle: "AED, the old port against the new one", sheet: "port_rates", columns: ["item", "basis", "before", "after", "saved", "total"], rowLabel: "lines", pageSize: 10 },
+    { id: "gm_types", type: "auxTable", title: "What was shipped", subtitle: "The saving covers the full containers (FCL)", sheet: "port_shipments", columns: ["type", "shipments", "counted"], statusField: "counted", rowLabel: "types", pageSize: 10 },
+    { id: "gm_note", type: "text", title: "How this is worked out", body: "A standard cost for one shipment, times the number of shipments. There is no shipment list yet, so there are no months, suppliers or transit times.\n\nWhy it is cheaper: quick customs duty exemption, a short delivery distance and clearing in-house. The cost of the in-house team is not deducted." },
+  ], [
+    { i: "gm_hero", x: 0, y: 0, w: 5, h: 6 }, { i: "gm_bar", x: 5, y: 0, w: 7, h: 6 },
+    { i: "gm_per", x: 0, y: 6, w: 4, h: 3 }, { i: "gm_units", x: 4, y: 6, w: 4, h: 3 }, { i: "gm_cut", x: 8, y: 6, w: 4, h: 3 },
+    { i: "gm_rates", x: 0, y: 9, w: 12, h: 5 },
+    { i: "gm_types", x: 0, y: 14, w: 7, h: 5 }, { i: "gm_note", x: 7, y: 14, w: 5, h: 5 },
+  ]), unit: GRAND_MILLS_UNIT };
   const overview = page("overview", "Overview", [
     { id: "hero", type: "hero", title: "Total savings", metric: { ...sav(), decimals: 2 }, caption: "AED saved on logistics costs", aside: { metric: units(), label: "trucks and containers" }, progress: { metric: cut(), label: "of the old cost cut" }, trend: { dateField: "month", unit: "month" },
-      tiles: [{ label: AAFB_UNIT, metric: sav(AAFB), onClick: AAFB }, { label: BMB_UNIT, metric: sav(BMB), onClick: BMB }, { label: ALFOAH_UNIT, metric: sav(ALFU), onClick: ALFU }] },
-    { id: "monthly", type: "bar", title: "Savings by month", subtitle: "AED by unit; waivers and one-off savings have no month in the workbooks", dimension: "month_label", metric: sav(), filter: SAVED, stackBy: "team", sort: "date", colorBy: "categorical", orientation: "vertical" },
+      tiles: [{ label: AAFB_UNIT, metric: sav(AAFB), onClick: AAFB }, { label: BMB_UNIT, metric: sav(BMB), onClick: BMB }, { label: ALFOAH_UNIT, metric: sav(ALFU), onClick: ALFU }, { label: GRAND_MILLS_UNIT, metric: sav(GMU), onClick: GMU }] },
+    { id: "monthly", type: "bar", title: "Savings by month", subtitle: "AED by unit; waivers, one-off savings and Grand Mills have no month in the workbooks", dimension: "month_label", metric: sav(), filter: SAVED, stackBy: "team", sort: "date", colorBy: "categorical", orientation: "vertical" },
     { id: "insights", type: "insights", title: "What changed since the last update" },
     { id: "kpi_latest", type: "kpi", title: "Saved in the latest month", metric: sav(LATEST), good: "up", onClick: LATEST, secondary: { metric: cnt(and(LATEST, SAVED)), label: "lines, each unit's latest month" } },
     { id: "kpi_before", type: "kpi", title: "Cost before the change", metric: fee("old_fee"), good: "none", secondary: { metric: fee("new_fee"), label: "paid now for the same work" } },
-    { id: "kpi_avg", type: "kpi", title: "Saved per truck or container", metric: { agg: "ratio", field: "savings", over: "units", format: "currency", currency: CURRENCY }, good: "up", secondary: { metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY }, label: "largest single saving" } },
+    { id: "kpi_avg", type: "kpi", title: "Saved per truck or container", metric: { agg: "ratio", field: "savings", over: "units", format: "currency", currency: CURRENCY }, good: "up", secondary: { metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY, filter: { field: "stream", op: "nin", value: [STREAMS.portRate, STREAMS.other] } }, label: "largest single saving" } },
     { id: "kpi_units", type: "kpi", title: "Trucks and containers", metric: units(), good: "up", secondary: { metric: { agg: "distinct", field: "partner", format: "integer", filter: SAVED }, label: "suppliers and customers" } },
-    { id: "streams", type: "cards", title: "Streams", hideEmpty: true, items: [
+    { id: "streams", type: "cards", title: "Streams", hideEmpty: true, minWidth: 320, items: [
       { label: "Waivers and credit notes", metric: sav(WAIV), ring: cut(WAIV), ringLabel: "of the bill", caption: { metric: fee("new_fee", WAIV), label: "net paid" }, onClick: WAIV, color: "#0f766e" },
       { label: "Resilience freight", metric: sav(RESI), ring: cut(RESI), ringLabel: "cost cut", caption: { metric: units(RESI), label: "trucks and containers" }, onClick: RESI, color: "#0891b2" },
       { label: "Road border clearance", metric: sav(ROAD), ring: cut(ROAD), ringLabel: "cost cut", caption: { metric: units(ROAD), label: "trucks" }, onClick: ROAD, color: "var(--c1)" },
@@ -929,6 +961,7 @@ export function savingsLayout(): Layout {
       { label: "BMB export freight", metric: sav(BMBX), ring: cut(BMBX), ringLabel: "under budget", caption: { metric: cnt(BMBX), label: "containers" }, onClick: BMBX, color: "var(--c2)" },
       { label: "BMB import savings", metric: sav(BMBI), ring: cut(BMBI), ringLabel: "cost cut", caption: { metric: cnt(BMBI), label: "shipments" }, onClick: BMBI, color: "var(--c4)" },
       { label: "Al Foah export freight", metric: sav(ALF), ring: cut(ALF), ringLabel: "of the sales price kept", caption: { metric: cnt(ALF), label: "containers" }, onClick: ALF, color: "#7c5cff" },
+      { label: "Khalifa Port self clearance", metric: sav(GM), ring: cut(GM), ringLabel: "cost cut", caption: { metric: GM_SHIP, label: "shipments, standard rate" }, onClick: GM, color: "#0284c7" },
       { label: "Other savings", metric: sav(OTHER), caption: { metric: typed(and(OTHER, FORECAST)), label: "forecast, not in the total" }, onClick: OTHER, color: "#db2777" },
     ] },
     { id: "before_after", type: "line", title: "Cost of the same work, before and after", subtitle: "AED per month: old cost (or budget) against what is paid now", dateField: "month", unit: "month", series: [{ label: "Before", metric: fee("old_fee"), kind: "bar" }, { label: "Now", metric: fee("new_fee"), kind: "bar" }] },
@@ -938,9 +971,9 @@ export function savingsLayout(): Layout {
     { i: "hero", x: 0, y: 0, w: 5, h: 8 }, { i: "monthly", x: 5, y: 0, w: 7, h: 8 },
     { i: "insights", x: 0, y: 8, w: 12, h: 2, minH: 2 },
     { i: "kpi_latest", x: 0, y: 10, w: 3, h: 3 }, { i: "kpi_before", x: 3, y: 10, w: 3, h: 3 }, { i: "kpi_avg", x: 6, y: 10, w: 3, h: 3 }, { i: "kpi_units", x: 9, y: 10, w: 3, h: 3 },
-    { i: "streams", x: 0, y: 13, w: 12, h: 6 },
-    { i: "before_after", x: 0, y: 19, w: 7, h: 8 }, { i: "by_stream", x: 7, y: 19, w: 5, h: 8 },
-    { i: "initiatives", x: 0, y: 27, w: 12, h: 12 },
+    { i: "streams", x: 0, y: 13, w: 12, h: 9 },
+    { i: "before_after", x: 0, y: 22, w: 7, h: 8 }, { i: "by_stream", x: 7, y: 22, w: 5, h: 8 },
+    { i: "initiatives", x: 0, y: 30, w: 12, h: 12 },
   ]);
 
   const bmb = { ...page("bmb", "Export freight", [
@@ -1234,7 +1267,7 @@ export function savingsLayout(): Layout {
       { kind: "select", field: "country", label: "Country" },
       { kind: "search", field: "reference", label: "Search" },
     ],
-    pages: [overview, freight, { ...road, unit: AAFB_UNIT }, { ...sea, unit: AAFB_UNIT }, { ...other, unit: AAFB_UNIT }, aafShip, bmb, bmbImport, bmbShip, otherPage("bmb_other", BMB_UNIT, ["#e2701d", "#0891b2", "#0f766e", "#db2777"]), alfoah, ship, otherPage("alf_other", ALFOAH_UNIT, ["#7c5cff", "#0891b2", "#0f766e", "#e2701d", "#db2777"]), tie, register, quality],
-    switcher: { field: "team", label: "Business unit", all: "Group", allColor: "#4f46e5", options: [{ value: AAFB_UNIT, color: "#12965e" }, { value: BMB_UNIT, color: "#e2701d" }, { value: ALFOAH_UNIT, color: "#7c5cff" }] },
+    pages: [overview, freight, { ...road, unit: AAFB_UNIT }, { ...sea, unit: AAFB_UNIT }, { ...other, unit: AAFB_UNIT }, aafShip, otherPage("aaf_other", AAFB_UNIT, ["#12965e", "#0891b2", "#e2701d", "#db2777", "#7c5cff"]), bmb, bmbImport, bmbShip, otherPage("bmb_other", BMB_UNIT, ["#e2701d", "#0891b2", "#0f766e", "#db2777", "#7c5cff"]), alfoah, ship, otherPage("alf_other", ALFOAH_UNIT, ["#7c5cff", "#0891b2", "#0f766e", "#e2701d", "#db2777"]), grandMills, otherPage("gm_other", GRAND_MILLS_UNIT, ["#0284c7", "#0f766e", "#e2701d", "#db2777", "#7c5cff"]), tie, register, quality],
+    switcher: { field: "team", label: "Business unit", all: "Group", allColor: "#4f46e5", options: [{ value: AAFB_UNIT, color: "#12965e" }, { value: BMB_UNIT, color: "#e2701d" }, { value: ALFOAH_UNIT, color: "#7c5cff" }, { value: GRAND_MILLS_UNIT, color: "#0284c7" }] },
   } as Layout;
 }

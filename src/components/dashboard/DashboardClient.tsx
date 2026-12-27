@@ -1,4 +1,6 @@
 "use client";
+import { rowMatches } from "@/lib/engine/filters";
+import type { FilterExpr } from "@/lib/schema/types";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Layout as RglLayout } from "react-grid-layout";
@@ -56,6 +58,11 @@ export interface DashboardProps {
   print?: { page?: string; theme?: "dark" | "light" };
 }
 
+function rowsMatch(snapshot: Snapshot, when: FilterExpr): boolean {
+  for (let i = 0; i < snapshot.n; i++) if (rowMatches(snapshot.columns, i, when)) return true;
+  return false;
+}
+
 export function DashboardClient(props: DashboardProps) {
   const { theme } = props;
   const [layout, setLayout] = useState(props.layout);
@@ -78,7 +85,9 @@ export function DashboardClient(props: DashboardProps) {
   useEffect(() => setUpload(props.upload), [props.upload]);
   useEffect(() => setIntel(props.intelligence ?? null), [props.intelligence]);
   useEffect(() => { setLayout(props.layout); savedLayout.current = props.layout; }, [props.layout]);
-  const page = layout.pages.find((p) => p.id === pageId) ?? layout.pages[0];
+  // Pages with a condition exist only while a row matches it.
+  const pages = useMemo(() => layout.pages.filter((p) => !p.when || rowsMatch(snapshot, p.when)), [layout.pages, snapshot]);
+  const page = pages.find((p) => p.id === pageId) ?? pages[0] ?? layout.pages[0];
   // Monthly projects: the month the button offers ("Update October" while October runs, then "Add November").
   const monthOffer = useMemo(() => (props.cadence ? uploadMonth(latestMonth(snapshot.columns[props.cadence.dateField] ?? [])) : null), [props.cadence, snapshot.columns]);
   const nextMonth = monthOffer ? monthWord(monthOffer.label) : null;
@@ -198,7 +207,7 @@ export function DashboardClient(props: DashboardProps) {
         <UploadFlow projectId={props.projectId} locked={props.updateLocked} nextMonth={nextMonth} monthAction={monthAction} onDone={() => void refresh()}>
           {({ openPicker, busy }) => v2 ? (
             <div className={`transition-opacity duration-300 ${reloading || busy ? "opacity-80" : ""}`}>
-              <Shell theme={theme} name={props.name} description={props.description} pages={layout.pages.map((p) => ({ id: p.id, title: p.title, unit: p.unit }))} activePage={page.id} onPage={setPageId} upload={upload} homeHref={props.homeHref} scope={props.projectId}
+              <Shell theme={theme} name={props.name} description={props.description} pages={pages.map((p) => ({ id: p.id, title: p.title, unit: p.unit }))} activePage={page.id} onPage={setPageId} upload={upload} homeHref={props.homeHref} scope={props.projectId}
                 filters={<FilterRow inline collapsible={props.ui === "v4"} />} banner={<>{bannerNode}{hiddenStrip}</>} footer={footerNode}
                 primary={readOnly ? null : editing ? editingActions : primaryButton(openPicker, busy)} actions={readOnly ? readOnlyActions : editing ? null : secondaryActions}>
                 <div key={page.id} style={{ animation: "fade-in 180ms ease both" }}>
