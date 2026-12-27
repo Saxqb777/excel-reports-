@@ -999,10 +999,7 @@ export function savingsLayout(): Layout {
     { id: "monthly", type: "bar", title: "Savings by month", subtitle: "AED by unit; waivers, one-off savings and Grand Mills have no month in the workbooks", dimension: "month_label", metric: sav(), filter: SAVED, stackBy: "team", sort: "date", colorBy: "categorical", orientation: "vertical" },
     { id: "insights", type: "insights", title: "What changed since the last update" },
     { id: "kpi_latest", type: "kpi", title: "Saved in the latest month", metric: sav(LATEST), good: "up", onClick: LATEST, secondary: { metric: cnt(and(LATEST, SAVED)), label: "lines, each unit's latest month" } },
-    { id: "how_saved", type: "sum", title: "How the saving adds up", subtitle: "What the same work cost before, what is paid now, and the difference",
-      terms: [{ label: "Cost before the change", metric: fee("old_fee", SAVED), sign: "+" }, { label: "Paid now for the same work", metric: fee("new_fee", SAVED), sign: "-" }],
-      rest: { label: "Savings with no before and after on the sheet", note: "One-off savings typed as a single amount, and savings typed slightly differently from before minus after" },
-      total: { label: "Total savings", metric: sav() } },
+    { id: "kpi_before", type: "kpi", title: "Cost before the change", metric: fee("old_fee"), good: "none", secondary: { metric: fee("new_fee"), label: "paid now for the same work" } },
     { id: "kpi_avg", type: "kpi", title: "Saved per truck or container", metric: { agg: "ratio", field: "savings", over: "units", format: "currency", currency: CURRENCY }, good: "up", secondary: { metric: { agg: "max", field: "savings", format: "currency", currency: CURRENCY, filter: { field: "stream", op: "nin", value: [STREAMS.portRate, STREAMS.other] } }, label: "largest single saving" } },
     { id: "kpi_units", type: "kpi", title: "Trucks and containers", metric: units(), good: "up", secondary: { metric: { agg: "distinct", field: "partner", format: "integer", filter: SAVED }, label: "suppliers and customers" } },
     { id: "streams", type: "cards", title: "Where the savings come from", hideEmpty: true, minWidth: 320, items: [
@@ -1024,12 +1021,11 @@ export function savingsLayout(): Layout {
   ], [
     { i: "hero", x: 0, y: 0, w: 5, h: 8 }, { i: "monthly", x: 5, y: 0, w: 7, h: 8 },
     { i: "insights", x: 0, y: 8, w: 12, h: 2, minH: 2 },
-    { i: "how_saved", x: 0, y: 10, w: 12, h: 3 },
-    { i: "kpi_latest", x: 0, y: 13, w: 4, h: 3 }, { i: "kpi_avg", x: 4, y: 13, w: 4, h: 3 }, { i: "kpi_units", x: 8, y: 13, w: 4, h: 3 },
-    { i: "streams", x: 0, y: 16, w: 12, h: 11 },
-    { i: "before_after", x: 0, y: 27, w: 7, h: 8 }, { i: "by_stream", x: 7, y: 27, w: 5, h: 8 },
-    { i: "transit_q", x: 0, y: 35, w: 12, h: 5 },
-    { i: "initiatives", x: 0, y: 40, w: 12, h: 12 },
+    { i: "kpi_latest", x: 0, y: 10, w: 3, h: 3 }, { i: "kpi_before", x: 3, y: 10, w: 3, h: 3 }, { i: "kpi_avg", x: 6, y: 10, w: 3, h: 3 }, { i: "kpi_units", x: 9, y: 10, w: 3, h: 3 },
+    { i: "streams", x: 0, y: 13, w: 12, h: 11 },
+    { i: "before_after", x: 0, y: 24, w: 7, h: 8 }, { i: "by_stream", x: 7, y: 24, w: 5, h: 8 },
+    { i: "transit_q", x: 0, y: 32, w: 12, h: 5 },
+    { i: "initiatives", x: 0, y: 37, w: 12, h: 12 },
   ]);
 
   const bmb = { ...page("bmb", "Export freight", [
