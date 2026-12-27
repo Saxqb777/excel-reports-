@@ -8,7 +8,7 @@ import { ALFOAH_UNIT } from "./alfoah";
  * forecast). Each line is typed by hand with no shipment list behind it, so it is shown as typed:
  * - lines on the savings tab count as savings of their unit;
  * - lines on a forecast tab are expected, never counted;
- * - BMB's export sea freight line repeats the saving the BMB tracker already proves container by container: listed, not counted.
+ * - BMB's export sea freight line against Hellmann is a 2025 saving, separate from the tracker's 2026 containers: counted.
  * Subtotals (rows without a unit) are never read, only compared.
  */
 export const OTHER_STREAM = "Other savings";
@@ -35,7 +35,7 @@ const NAMES: { re: RegExp; title: string; detail?: (src: string, remark: string 
   { re: /pakistan dates/i, title: "Pakistan dates import", detail: (s) => { const c = s.match(/(\d+)\s*container/i); return `${c ? `${c[1]} containers ` : ""}under the resilience programme, compared with the war risk charge`.trim(); } },
   { re: /hell?mann\s+additional/i, title: "Hellmann credit note", detail: () => "Credit note received for additional charges" },
   { re: /pc material/i, title: "PC material for Al Bayan", detail: (_, r) => { const f = r?.match(/AED\s*([\d,]+)/i), c = r?.match(/:\s*([\d,]+)\s*\//), p = r?.match(/\$\s*(\d+)/); return f && c && p ? `Freight AED ${n0(Number(f[1].replace(/,/g, "")))} and clearance and transport AED ${n0(Number(c[1].replace(/,/g, "")))}, against USD ${p[1]} per ton given to procurement` : null; } },
-  { re: /export sea fr\w+ savings/i, title: "Export sea freight", detail: () => "Compared with Hellmann; already on the Export freight page" },
+  { re: /export sea fr\w+ savings/i, title: "Export sea freight, 2025", detail: () => "Compared with Hellmann; a 2025 saving, separate from the 2026 containers on the Export freight page" },
   { re: /duty savings/i, title: "Ajman port duty", detail: (s) => { const p = s.match(/([\d.]+)\s*%/); return p ? `${p[1]}% duty saved` : null; } },
   { re: /transport rebate/i, title: "Ajman port transport rebate", detail: () => "Rebate received on port transport" },
   { re: /import cl\w+ce/i, title: "Import clearance", detail: (s) => { const m = s.match(/(\d+)\s*shipments?\s*x\s*(\d+)/i); return m ? `${m[1]} shipments × AED ${m[2]}` : null; } },
@@ -53,7 +53,8 @@ export function readOtherSavings(wb: ParsedWorkbook): OtherLine[] {
       const bu = text(r.cells[c.bu]), src = text(r.cells[c.src]), amount = r.cells[c.amt], remark = c.rem ? text(r.cells[c.rem]) : null;
       if (!bu || !src || typeof amount !== "number") continue;
       const unit = unitName(bu), known = NAMES.find((x) => x.re.test(src));
-      const repeat = !forecast && unit === BMB_UNIT && known?.title === "Export sea freight";
+      // BMB's export sea freight line against Hellmann is a 2025 saving of its own (confirmed by its owner), so it is counted like the others.
+      const repeat = false;
       out.push({ line: `${forecast ? "FC" : "GEN"}-${code(unit)}-${r.row}`, unit, title: known?.title ?? tidy(src), detail: known?.detail?.(src, remark) ?? (remark ? tidy(remark) : known ? tidy(src) : null),
         amount, treatment: forecast ? TREATMENT.forecast : repeat ? TREATMENT.repeat : TREATMENT.counted, sheet: tidy(cleanText(s.name)), row: r.row });
     }
