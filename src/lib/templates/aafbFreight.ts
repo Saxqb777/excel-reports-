@@ -60,7 +60,7 @@ function place(v: string | null): { town: string | null; country: string | null 
   return { town: v, country: parts.length > 1 ? parts[parts.length - 1] : null };
 }
 /** Spelling slips of the sheet and line names, for display. */
-const tidyName = (s: string) => s.replace(/clearace/gi, "Clearance").replace(/resilence/gi, "Resilience").replace(/cordilia/gi, "Cordelia");
+const tidyName = (s: string) => s.replace(/comparision/gi, "comparison").replace(/transportaion/gi, "transportation").replace(/clearace/gi, "Clearance").replace(/resilence/gi, "Resilience").replace(/cordilia/gi, "Cordelia");
 const company = (s: string | null) => (s ? s.replace(/\bPvt\.? Ltd\.?/i, "Pvt Ltd").replace(/^agthia egypt$/i, "Agthia Egypt") : null);
 const plate = (v: string | null) => (v ? v.toUpperCase().replace(/\s+/g, " ") : null);
 const plateKey = (v: string | null) => (v ? v.toUpperCase().replace(/[^A-Z0-9]/g, "") : "");
@@ -80,13 +80,7 @@ export function readAafbFreight(wb: ParsedWorkbook): AafbFreight | null {
     if (/^(grand )?total/i.test(name)) { total = saving; continue; }
     claims.push({ name, original: num(r.cells[c.old]), paid: num(r.cells[c.paid]), saving, remark: c.rem ? text(r.cells[c.rem]) : null, row: r.row });
   }
-  // The CMA waiver is left out of the report (owner's decision, 24 Dec 2026), also when a new file still lists it.
-  const dropped = claims.filter((cl) => /^cma\b/i.test(cl.name));
-  if (dropped.length) {
-    const amount = dropped.reduce((a, cl) => a + cl.saving, 0);
-    claims.splice(0, claims.length, ...claims.filter((cl) => !dropped.includes(cl)));
-    if (total !== null) total = r2(total - amount);
-  }
+  // Every line of the savings sheet is counted as its owner types it (the CMA waiver was out for a few days in Dec 2026 and is back by his decision).
   if (!claims.length) return null;
   const roadTab = wb.sheets.find(isRoadTab), seaTab = wb.sheets.find(isSeaTab), dump = wb.sheets.find(isShipmentDump);
   const rows: FreightRow[] = [], lines: FreightLine[] = [], tabs: AafbFreight["tabs"] = [];
@@ -149,8 +143,15 @@ export function readAafbFreight(wb: ParsedWorkbook): AafbFreight | null {
     const k = hk(cl.name);
     if (/^clear/.test(k)) { lines.push({ claim: cl, kind: "clearance", counted: 0, rows: 0, note: "" }); continue; }
     const push = (kind: FreightLine["kind"], rs: FreightRow[], note: string) => { rows.push(...rs); lines.push({ claim: cl, kind, counted: r2(rs.reduce((a, x) => a + x.saving, 0)), rows: rs.length, note }); };
-    if (/^resil/.test(k) && /road/.test(k) && road.length) { push("road", road, roadNote); continue; }
-    if (/^resil/.test(k) && /sea/.test(k) && sea.length) { push("sea", sea, `${sea.length} BLs, ${fmt(sea.reduce((a, x) => a + (x.units ?? 0), 0))} containers. The rates on the sheet are in USD, converted at ${USD_AED}.`); continue; }
+    // The sheet's own figure is the one counted: what the supporting rows do not show goes in as one line, said so.
+    const asTyped = (rs: FreightRow[], initiative: string, what: string): { rs: FreightRow[]; note: string } => {
+      const got = r2(rs.reduce((a, x) => a + x.saving, 0)), rest = r2(cl.saving - got);
+      if (Math.abs(rest) <= 0.5) return { rs, note: "" };
+      return { rs: [...rs, single(cl, initiative, "On the savings sheet", "No rows behind it", { stream: RESILIENCE_STREAM, old: rest, paid: 0, saving: rest, typedStatus: "Typed on the savings sheet, not listed row by row" })],
+        note: ` The savings sheet says ${fmt(cl.saving)}; the ${what} show ${fmt(got)}. The other ${fmt(rest)} is counted as typed, with nothing behind it in the workbook.` };
+    };
+    if (/^resil/.test(k) && /road/.test(k) && road.length) { const t = asTyped(road, "Resilience road freight", "trucks"); push("road", t.rs, roadNote + t.note); continue; }
+    if (/^resil/.test(k) && /sea/.test(k) && sea.length) { const t = asTyped(sea, "Resilience sea freight", "BLs"); push("sea", t.rs, `${sea.length} BLs, ${fmt(sea.reduce((a, x) => a + (x.units ?? 0), 0))} containers. The rates on the sheet are in USD, converted at ${USD_AED}.${t.note}`); continue; }
     if (dump) {
       const hits = dump.rows.filter((r) => { const carrier = text(r.cells[d.carrier ?? ""]), bl = text(r.cells[d.bl ?? ""]), o = num(r.cells[d.old ?? ""]), n = num(r.cells[d.cost ?? ""]); return carrier && bl && o !== null && n !== null && o - n > 0.005 && sameLine(cl.name, carrier) && !seaBls.has(plateKey(bl)); });
       if (hits.length) {
@@ -169,16 +170,19 @@ export function readAafbFreight(wb: ParsedWorkbook): AafbFreight | null {
         continue;
       }
     }
-    const waiver = /waiver/i.test(cl.remark ?? "");
+    const waiver = /waiver/i.test(cl.remark ?? ""), recovery = /recover/i.test(cl.remark ?? "");
     const who = cl.name;
     const goods = /machine/i.test(cl.remark ?? "") ? "Machinery" : null;
-    push("single", [single(cl, `${who} ${waiver ? "charges waived" : "cost recovery"}`, `${who} original bill`, waiver ? "After the waiver" : "After the recovery", { partner: who, commodity: goods, country: /germany/i.test(cl.remark ?? "") ? "Germany" : null })],
-      `${cl.remark ? `${cl.remark.replace(/\.$/, "")}. ` : ""}No invoice, credit note or date for it in the workbook.`);
+    // A line named after a party is its waiver or recovery; any other line (a period, a project) keeps its own name.
+    const named = waiver || recovery;
+    const log = /jan\w*\s+to\s+jun/i.test(cl.name);
+    push("single", [single(cl, named ? `${who} ${waiver ? "charges waived" : "cost recovery"}` : tidyName(who), named ? `${who} original bill` : "Earlier cost", named ? (waiver ? "After the waiver" : "After the recovery") : "Now", { partner: named ? who : null, commodity: goods, country: /germany/i.test(cl.remark ?? "") ? "Germany" : null })],
+      `${cl.remark ? `${sentence(tidyName(cl.remark)).replace(/\.$/, "")}. ` : ""}No invoice, credit note or date for it in the workbook.${log ? " It covers the January to June clearance log; part of that log repeats trucks and BLs that the ROAD and SEA tabs already count." : ""}`);
   }
 
   // How each supporting tab was used.
   const singles = lines.filter((l) => l.kind === "single" || l.kind === "credit");
-  if (singles.length) tabs.push({ sheet: claimsName, rows: claims.length, saving: r2(claims.reduce((a, x) => a + x.saving, 0)), counted: rows.filter((x) => x.source === claimsName).length, countedSaving: r2(rows.filter((x) => x.source === claimsName).reduce((a, x) => a + x.saving, 0)), note: "The savings sheet. Only what has no rows of its own elsewhere is counted from it; every other line is counted from the sheet behind it, so nothing is counted twice." + (dropped.length ? ` The CMA line (${fmt(dropped.reduce((a, cl) => a + cl.saving, 0))}) is left out and not shown here.` : "") });
+  if (singles.length) tabs.push({ sheet: claimsName, rows: claims.length, saving: r2(claims.reduce((a, x) => a + x.saving, 0)), counted: rows.filter((x) => x.source === claimsName).length, countedSaving: r2(rows.filter((x) => x.source === claimsName).reduce((a, x) => a + x.saving, 0)), note: "The savings sheet. Only what has no rows of its own elsewhere is counted from it; every other line is counted from the sheet behind it, so nothing is counted twice." });
   if (road.length) { const s = r2(road.reduce((a, x) => a + x.saving, 0)); tabs.push({ sheet: tidyName(cleanText(roadTab!.name)), rows: road.length, saving: s, counted: road.length, countedSaving: s, note: roadNote }); }
   if (sea.length) { const s = r2(sea.reduce((a, x) => a + x.saving, 0)); tabs.push({ sheet: tidyName(cleanText(seaTab!.name)), rows: sea.length, saving: s, counted: sea.length, countedSaving: s, note: `Rates in USD, shown in AED at ${USD_AED}, as the savings sheet does.` }); }
   if (dump) {
